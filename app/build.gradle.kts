@@ -1,0 +1,101 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+    alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
+}
+
+import java.util.Properties
+import java.io.File
+
+android {
+    namespace = "com.bedrock.addonsmanager"
+    compileSdk = 35
+
+    // Read curseforge.api_key from local.properties or environment variable (GitHub Actions)
+    val localProperties = Properties()
+    val localPropertiesFile = rootProject.file("local.properties")
+    var curseForgeApiKey = System.getenv("CURSEFORGE_API_KEY") ?: ""
+    if (curseForgeApiKey.isEmpty() && localPropertiesFile.exists()) {
+        localPropertiesFile.inputStream().use { localProperties.load(it) }
+        curseForgeApiKey = localProperties.getProperty("curseforge.api_key", "")
+    }
+    if (curseForgeApiKey.isEmpty()) {
+        val rootGradlePropertiesFile = rootProject.file("gradle.properties")
+        if (rootGradlePropertiesFile.exists()) {
+            val gradleProperties = Properties()
+            rootGradlePropertiesFile.inputStream().use { gradleProperties.load(it) }
+            curseForgeApiKey = gradleProperties.getProperty("curseforge.api_key", "")
+        }
+    }
+
+    defaultConfig {
+        applicationId = "com.bedrock.addonsmanager"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = 2
+        versionName = "1.1.0"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "CURSEFORGE_API_KEY", "\"$curseForgeApiKey\"")
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+}
+
+dependencies {
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.lifecycle.runtime.ktx)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.activity.compose)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.ui)
+    implementation(libs.androidx.ui.graphics)
+    implementation(libs.androidx.ui.tooling.preview)
+    implementation(libs.androidx.ui.android)
+    implementation(libs.androidx.ui.unit.android)
+    implementation(libs.androidx.material3)
+    implementation(libs.androidx.material.icons.extended)
+    implementation(libs.androidx.datastore.preferences)
+    implementation(libs.androidx.navigation.compose)
+
+    // Libsu for Root shell and I/O
+    implementation(libs.libsu.core)
+    implementation(libs.libsu.io)
+
+    // Image loading with Coil
+    implementation(libs.coil.compose)
+
+    // JSON handling & Coroutines
+    implementation(libs.gson)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlinx.coroutines.core)
+    implementation(libs.kotlinx.coroutines.android)
+
+    // Network (CurseForge)
+    implementation(libs.okhttp)
+    implementation(libs.okio)
+
+    testImplementation("junit:junit:4.13.2")
+    debugImplementation(libs.androidx.ui.tooling)
+}

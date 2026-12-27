@@ -1,0 +1,33 @@
+# Gradle files
+.gradle/
+build/
+app/build/
+.kotlin/
+
+# Local configuration (contains SDK path and API keys - DO NOT commit)
+local.properties
+
+# Android Studio / IntelliJ IDEA
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Keystore & signing files (DO NOT commit)
+*.jks
+*.keystore
+
+# APK / AAB outputs
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local tools / temporary scripts
+.claude/
+fix_api_key*.py

@@ -1,0 +1,336 @@
+package com.bedrock.addonsmanager.core.curseforge
+
+import com.bedrock.addonsmanager.BuildConfig
+import com.bedrock.addonsmanager.core.curseforge.model.CategoryListResponse
+import com.bedrock.addonsmanager.core.curseforge.model.Content
+import com.bedrock.addonsmanager.core.curseforge.model.ContentCategory
+import com.bedrock.addonsmanager.core.curseforge.model.ContentSearchResponse
+import com.bedrock.addonsmanager.core.curseforge.model.ModFilesResponse
+import com.bedrock.addonsmanager.core.curseforge.model.ModResponse
+import com.bedrock.addonsmanager.core.curseforge.model.Pagination
+import com.bedrock.addonsmanager.core.curseforge.model.StringResponse
+import com.bedrock.addonsmanager.core.curseforge.model.VersionListResponse
+import com.google.gson.GsonBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+object CurseForgeClient {
+    private const val BASE_URL = "https://api.curseforge.com"
+    const val GAME_ID_MINECRAFT = 78022
+
+    const val SORT_POPULARITY = "2"
+    const val SORT_LAST_UPDATED = "3"
+    const val SORT_NAME = "4"
+    const val SORT_TOTAL_DOWNLOADS = "6"
+
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val gson = GsonBuilder().create()
+
+    private val apiKey: String = BuildConfig.CURSEFORGE_API_KEY
+
+    fun isConfigured(): Boolean = apiKey.isNotBlank()
+
+    private fun parseRetryAfter(headers: okhttp3.Headers): Int {
+        val retryAfter = headers["Retry-After"] ?: return 60
+        return try {
+            retryAfter.toInt()
+        } catch (_: NumberFormatException) {
+            val format = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("GMT")
+            }
+            try {
+                val date = format.parse(retryAfter) ?: return 60
+                val diff = (date.time - System.currentTimeMillis()) / 1000
+                if (diff > 0) diff.toInt() else 60
+            } catch (_: java.text.ParseException) {
+                60
+            }
+        }
+    }
+
+    private fun checkHttpError(response: Response): IOException? {
+        val code = response.code
+        if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+            val reason = if (apiKey.isBlank())
+                "no CurseForge API key in this build (set curseforge.api_key in local.properties)"
+            else
+                "CurseForge rejected the API key or blocked third-party access"
+            return IOException("$reason (HTTP $code)")
+        }
+        if (code == 429) {
+            val retryAfter = parseRetryAfter(response.headers)
+            return IOException("Rate limited — retry after ${retryAfter}s")
+        }
+        if (!response.isSuccessful) {
+            return IOException("Unexpected HTTP $code")
+        }
+        return null
+    }
+
+    private suspend fun <T> executeRequest(request: Request, clazz: Class<T>): T {
+        return suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation {
+                call.cancel()
+            }
+            call.enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(e)
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use {
+                        val error = checkHttpError(it)
+                        if (error != null) {
+                            if (continuation.isActive) continuation.resumeWithException(error)
+                            return@use
+                        }
+                        try {
+                            val json = it.body?.string() ?: ""
+                            val result = gson.fromJson(json, clazz)
+                            if (result == null) {
+                                if (continuation.isActive) {
+                                    continuation.resumeWithException(IOException("Empty response from CurseForge"))
+                                }
+                            } else if (continuation.isActive) {
+                                continuation.resume(result)
+                            }
+                        } catch (e: Exception) {
+                            if (continuation.isActive) {
+                                continuation.resumeWithException(IOException("Parse error: ${e.message}", e))
+                            }
+                        }
+                    }
+                }
+            })
+        }
+    }
+
+    private fun buildBaseUrl(path: String): HttpUrl = "$BASE_URL$path".toHttpUrl()
+
+    suspend fun searchContent(
+        query: String?,
+        classId: Int,
+        categoryIds: List<Int>,
+        gameVersions: List<String>,
+        index: Int,
+        pageSize: Int,
+        sortField: String,
+        sortOrder: String
+    ): ContentSearchResponse {
+        val cats = categoryIds.ifEmpty { listOf(0) }
+        val versions = gameVersions.ifEmpty { listOf(null) }
+
+        if (cats.size == 1 && versions.size == 1) {
+            return requestSearch(query, classId, cats[0], versions[0], index, pageSize, sortField, sortOrder)
+        }
+
+        val fetchSize = (index + pageSize).coerceAtMost(10000)
+        val fetchIndex = 0
+
+        return coroutineScope {
+            val deferred = cats.flatMap { cat ->
+                versions.map { ver ->
+                    async(Dispatchers.IO) {
+                        requestSearch(query, classId, cat, ver, fetchIndex, fetchSize, sortField, sortOrder)
+                    }
+                }
+            }
+
+            val results = deferred.awaitAll()
+
+            val allContent = mutableListOf<Content>()
+            var maxTotalCount = 0L
+            val seenIds = mutableSetOf<Int>()
+
+            for (r in results) {
+                for (c in r.dataSafe) {
+                    if (seenIds.add(c.id)) {
+                        allContent.add(c)
+                    }
+                }
+                if (r.pagination != null) {
+                    maxTotalCount = maxTotalCount.coerceAtLeast(r.pagination.totalCount)
+                }
+            }
+
+            val sorted = when (sortField) {
+                SORT_LAST_UPDATED -> allContent.sortedByDescending { it.dateModified ?: "" }
+                SORT_NAME -> allContent.sortedBy { it.name?.lowercase(Locale.ROOT) ?: "" }
+                SORT_TOTAL_DOWNLOADS -> allContent.sortedByDescending { it.downloadCount }
+                else -> allContent.sortedByDescending { it.downloadCount }
+            }
+
+            val pagedData = sorted.drop(index).take(pageSize)
+
+            ContentSearchResponse(
+                data = pagedData,
+                Pagination(index = index, totalCount = if (maxTotalCount > 0) maxTotalCount else sorted.size.toLong())
+            )
+        }
+    }
+
+    private suspend fun requestSearch(
+        query: String?,
+        classId: Int,
+        categoryId: Int,
+        gameVersion: String?,
+        index: Int,
+        pageSize: Int,
+        sortField: String,
+        sortOrder: String
+    ): ContentSearchResponse {
+        val url = buildBaseUrl("/v1/mods/search").newBuilder()
+            .addQueryParameter("gameId", GAME_ID_MINECRAFT.toString())
+            .addQueryParameter("sortField", sortField)
+            .addQueryParameter("sortOrder", sortOrder)
+            .addQueryParameter("index", index.toString())
+            .addQueryParameter("pageSize", pageSize.toString())
+            .apply {
+                query?.let { addQueryParameter("searchFilter", it) }
+                if (classId > 0) addQueryParameter("classId", classId.toString())
+                if (categoryId > 0) addQueryParameter("categoryId", categoryId.toString())
+                gameVersion?.let { addQueryParameter("gameVersion", it) }
+            }
+            .build()
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", apiKey)
+            .addHeader("Accept", "application/json")
+            .build()
+
+        return executeRequest(request, ContentSearchResponse::class.java)
+    }
+
+    suspend fun getCategories(): List<ContentCategory> {
+        val url = buildBaseUrl("/v1/categories").newBuilder()
+            .addQueryParameter("gameId", GAME_ID_MINECRAFT.toString())
+            .build()
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", apiKey)
+            .addHeader("Accept", "application/json")
+            .build()
+
+        val response = executeRequest(request, CategoryListResponse::class.java)
+        return response.dataSafe
+    }
+
+    suspend fun getGameVersions(): List<String> {
+        val url = buildBaseUrl("/v1/games/$GAME_ID_MINECRAFT/versions")
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", apiKey)
+            .addHeader("Accept", "application/json")
+            .build()
+
+        val response = executeRequest(request, VersionListResponse::class.java)
+        val versions = response.dataSafe.firstOrNull()?.versions ?: emptyList()
+        return versions.sortedWith(SemVerComparator())
+    }
+
+    /** Custom comparator for Semantic Version sorting (descending). */
+    internal class SemVerComparator : Comparator<String> {
+        override fun compare(a: String, b: String): Int {
+            val partsA = parseSemVer(a)
+            val partsB = parseSemVer(b)
+
+            for (i in 0 until maxOf(partsA.size, partsB.size)) {
+                val segA = partsA.getOrElse(i) { 0 }
+                val segB = partsB.getOrElse(i) { 0 }
+                if (segA != segB) {
+                    return segB.compareTo(segA)
+                }
+            }
+            return 0
+        }
+
+        private fun parseSemVer(version: String): List<Int> {
+            return version.split('.').map { segment ->
+                val numericPart = segment.takeWhile { it.isDigit() }
+                numericPart.toIntOrNull() ?: 0
+            }
+        }
+    }
+
+    suspend fun getContentDescription(contentId: Int): String {
+        val url = buildBaseUrl("/v1/mods/$contentId/description")
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", apiKey)
+            .addHeader("Accept", "application/json")
+            .build()
+
+        val response = executeRequest(request, StringResponse::class.java)
+        return response.data ?: ""
+    }
+
+    suspend fun getModFiles(modId: Int, index: Int, pageSize: Int): ModFilesResponse {
+        val url = buildBaseUrl("/v1/mods/$modId/files").newBuilder()
+            .addQueryParameter("index", index.toString())
+            .addQueryParameter("pageSize", pageSize.toString())
+            .build()
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", apiKey)
+            .addHeader("Accept", "application/json")
+            .build()
+
+        return executeRequest(request, ModFilesResponse::class.java)
+    }
+
+    suspend fun getModDetails(modId: Int): Content {
+        val url = buildBaseUrl("/v1/mods/$modId")
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", apiKey)
+            .addHeader("Accept", "application/json")
+            .build()
+
+        val response = executeRequest<ModResponse>(request, ModResponse::class.java)
+        return response.data ?: throw IOException("Mod $modId not found")
+    }
+
+    suspend fun getFileDownloadUrl(modId: Int, fileId: Int): String? {
+        val url = buildBaseUrl("/v1/mods/$modId/files/$fileId/download-url")
+
+        val request = Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", apiKey)
+            .addHeader("Accept", "application/json")
+            .build()
+
+        val response = executeRequest(request, StringResponse::class.java)
+        return response.data
+    }
+}
