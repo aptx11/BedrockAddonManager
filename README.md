@@ -1,4 +1,4 @@
-# LeviMC Addon Manager for Android
+# Addon Manager for Android
 
 A modern, high-performance Android application built from scratch with **Kotlin** and **Jetpack Compose** (Material 3) designed to manage Minecraft Bedrock mods (Resource Packs & Behavior Packs) on a per-world basis for the **LeviMC launcher**.
 
