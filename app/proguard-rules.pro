@@ -3,4 +3,5 @@
 -keepclassmembers class * {
     @com.google.gson.annotations.SerializedName <fields>;
 }
--keep class com.levimc.addonmanager.data.model.** { *; }
+-keep class com.bedrock.addonsmanager.data.model.** { *; }
+-keep class com.bedrock.addonsmanager.core.curseforge.model.** { *; }

@@ -1,128 +1,104 @@
+<<<<<<< Updated upstream
 # Addon Manager for Android
+=======
+# Bedrock Addons Manager for Android
+>>>>>>> Stashed changes
 
-A modern, high-performance Android application built from scratch with **Kotlin** and **Jetpack Compose** (Material 3) designed to manage Minecraft Bedrock mods (Resource Packs & Behavior Packs) on a per-world basis for the **LeviMC launcher**.
-
----
+A modern Android application built with **Kotlin** and **Jetpack Compose** (Material 3) for managing Minecraft Bedrock Resource Packs, Behavior Packs, and Skin Packs on a per-world basis, with built-in **CurseForge** browsing and installation.
 
 ## Architecture & Tech Stack
 
-- **UI**: Jetpack Compose, Material 3, Edge-to-Edge with custom Bedrock Obsidian & Emerald dark theme
-- **Language**: Kotlin 2.0 with Kotlin Compose compiler plugin
-- **Root Shell & Privileged I/O**: `com.github.topjohnwu.libsu:core` & `com.github.topjohnwu.libsu:io` (handles root execution, permission checks, elevated file streaming)
-- **Image Loading & Cache**: `io.coil-kt:coil-compose` with privileged image caching to app cache for `pack_icon.png` and `world_icon.jpeg`
-- **JSON Serialization**: `com.google.code.gson:gson` with resilient `VersionListDeserializer` (handles integer array versions e.g. `[0, 1, 1]` as well as string/semver formats)
-- **Asynchronous Architecture**: Kotlin Coroutines & `StateFlow` reactive MVVM
-
----
+- **UI**: Jetpack Compose, Material 3, Edge-to-Edge, Navigation Compose bottom bar, and customizable theming (including AMOLED black mode persisted with DataStore)
+- **Language**: Kotlin 2.0.21 with Compose compiler plugin (minSdk 26, targetSdk/compileSdk 35)
+- **Root Shell & Privileged I/O**: `com.github.topjohnwu.libsu:core` & `com.github.topjohnwu.libsu:io` (6.0.0) for elevated filesystem access when targeting protected launcher directories, with standard `File` fallback for shared storage
+- **Networking**: OkHttp (4.12.0) & Okio (3.9.0) for CurseForge API requests and downloads
+- **Image Loading & Cache**: Coil Compose (2.7.0) with internal cache copying (`context.cacheDir`) for `pack_icon.png` and `world_icon.jpeg`
+- **Serialization**: Gson (2.11.0)
+- **Concurrency & State**: Kotlin Coroutines (1.9.0) & `StateFlow` reactive MVVM
 
 ## File System Paths Managed
 
-The app directly manages the LeviMC launcher's internal Bedrock directory (`/data/data/org.levimc.launcher/games/com.mojang/`):
+The app operates on a configurable Minecraft Bedrock `games/com.mojang/` directory (configurable from **Settings**), supporting both root-protected launcher data directories and shared storage:
 
-1. **Resource Packs**:
-   `/data/data/org.levimc.launcher/games/com.mojang/resource_packs/`
-   - Scans subfolders
-   - Parses `manifest.json` for UUID, Name, Version, Modules, and Authors
-   - Extracts local `pack_icon.png` to internal cache for Coil rendering
+1. **Resource Packs** (`resource_packs/`): scans subfolders, parses `manifest.json` (UUID, name, version, modules, authors), resolves `.lang` localization strings, and caches `pack_icon.png`.
+2. **Behavior Packs** (`behavior_packs/`): scans subfolders, parses `manifest.json` metadata, and caches `pack_icon.png`.
+3. **Skin Packs** (`skin_packs/`): exposes the skin packs directory path.
+4. **Worlds** (`minecraftWorlds/`): reads `levelname.txt`, caches `world_icon.jpeg`, and reads/updates `world_resource_packs.json` and `world_behavior_packs.json`.
 
-2. **Behavior Packs**:
-   `/data/data/org.levimc.launcher/games/com.mojang/behavior_packs/`
-   - Scans subfolders
-   - Parses `manifest.json` for pack details and metadata
-   - Extracts local `pack_icon.png`
+## Storage & Permissions Handling
 
-3. **Worlds Directory**:
-   `/data/data/org.levimc.launcher/games/com.mojang/minecraftWorlds/`
-   - Scans each world folder
-   - Reads `levelname.txt` for human-readable world name
-   - Caches `world_icon.jpeg` for world preview
-   - Reads, modifies, and atomically overwrites:
-     - `world_resource_packs.json`
-     - `world_behavior_packs.json`
-
----
-
-## Privileged Storage Handling (Root / libsu)
-
-Because `/data/data/org.levimc.launcher` is restricted by Android OS UID separation and SELinux policies, standard Android storage permissions cannot access other apps' private directories:
-- **Root Shell (`ShellProvider`)**: Uses `libsu` to verify root status and run elevated file commands.
-- **Atomic JSON Writes with Safety Backups**: When activating or deactivating mods, the app formats the JSON array, writes to an internal cache temp file, copies to the target path via root, sets appropriate read/write permissions (`chmod 666`), and keeps an automatic `.bak` backup file (`world_resource_packs.json.bak`).
-- **SELinux Safe Image Caching**: Third-party image loaders like Coil cannot directly open `/data/data/org.levimc.launcher/` URIs. The repository transparently streams and copies `pack_icon.png` and `world_icon.jpeg` into the app's cache directory (`context.cacheDir`), enabling smooth hardware-accelerated image loading.
-- **Customizable Paths**: Users can change or test alternative directory paths via the Settings dialog.
-
----
+- **Root Shell (`ShellProvider`)**: Uses `libsu` to verify root status and run elevated operations with separate argument entries (`argv`) when accessing protected `/data/` directories.
+- **Shared Storage Fallback**: Uses `MANAGE_EXTERNAL_STORAGE` / legacy read-write permissions when the configured base path lives in shared storage.
+- **Safety Backups**: When updating world pack JSON files, `ShellProvider.writeFileText` creates a `.bak` copy (`<file>.bak`) before overwriting and applies readable/writable permissions so the launcher can load changes.
+- **SELinux-Safe Image Caching**: Copies `pack_icon.png` and `world_icon.jpeg` into the app's cache directory before passing them to Coil.
 
 ## Features
 
-1. **Worlds Dashboard**:
-   - Adaptive Grid view of all Minecraft worlds
-   - Displays world thumbnails (`world_icon.jpeg`), world name (`levelname.txt`), folder hash, and last modified timestamps
-   - Active Resource Pack (`RP`) and Behavior Pack (`BP`) count badges
-   - Root access status indicator chip (Root OK vs No Root) with instant refresh
+- **Worlds Dashboard**: Grid/list view of local Minecraft worlds with thumbnails, names, folder IDs, active RP/BP counts, and storage/root status feedback.
+- **Addons Manager**: Manage Resource Packs and Behavior Packs per world with active counters, search, sorting, instant toggles, and batch multi-select activate/deactivate actions.
+- **CurseForge Browser & Installer**: Browse, search, filter by category/game version, view mod details/files, and download & install archives directly into the target Bedrock directory.
+- **Settings & Theming**: Configure and validate the target `com.mojang` base path, reset to the default path, check root/storage access status, and customize the app theme.
 
-2. **Mod Manager Screen**:
-   - Two dedicated tabs: **Resource Packs** and **Behavior Packs**
-   - Active count indicators on each tab (e.g. `2 / 8`)
-   - **Dynamic Search Bar**: Instant real-time filtering by mod name, author, description, or UUID
-   - **Active State Badges & Instant Toggle**: Clear `ACTIVE` badge on enabled mods with a quick Switch to activate/deactivate
-   - **Batch Multi-Select Mode**:
-     - Checkbox selection on cards
-     - "Select All" & "Clear Selection"
-     - Floating bottom action bar showing selected count with **Batch Activate** and **Batch Deactivate** buttons
-     - Smooth animations and snackbar feedback on changes
+## CurseForge API Configuration
 
----
+The app reads `CURSEFORGE_API_KEY` from the environment (e.g., CI/GitHub Actions) or `curseforge.api_key` in `local.properties` (never commit secrets to Git):
+
+```properties
+curseforge.api_key=YOUR_CURSEFORGE_API_KEY
+```
+
+Without a key configured, local world and addon management still work, while CurseForge requests display an inline configuration prompt.
 
 ## Project Structure
 
-```
+```text
 Addon Manager/
 ├── app/
 │   ├── build.gradle.kts
-│   ├── src/
-│   │   ├── main/
-│   │   │   ├── AndroidManifest.xml
-│   │   │   ├── java/com/levimc/addonmanager/
-│   │   │   │   ├── BedrockAddonApplication.kt
-│   │   │   │   ├── MainActivity.kt
-│   │   │   │   ├── data/
-│   │   │   │   │   ├── model/
-│   │   │   │   │   │   ├── MinecraftWorld.kt
-│   │   │   │   │   │   ├── ModPack.kt
-│   │   │   │   │   │   ├── PackManifest.kt
-│   │   │   │   │   │   ├── PackType.kt
-│   │   │   │   │   │   └── WorldPackEntry.kt
-│   │   │   │   │   └── source/
-│   │   │   │   │       ├── ModRepository.kt
-│   │   │   │   │       ├── ShellProvider.kt
-│   │   │   │   │       └── StoragePaths.kt
-│   │   │   │   └── ui/
-│   │   │   │       ├── screens/
-│   │   │   │       │   ├── ModManagerScreen.kt
-│   │   │   │       │   ├── SettingsDialog.kt
-│   │   │   │       │   └── WorldsScreen.kt
-│   │   │   │       ├── theme/
-│   │   │   │       │   ├── Color.kt
-│   │   │   │       │   └── Theme.kt
-│   │   │   │       └── viewmodel/
-│   │   │   │           └── MainViewModel.kt
-│   │   │   └── res/
-│   │   └── test/
-│   │       └── java/com/levimc/addonmanager/
-│   │           └── ModParsingTest.kt
-├── gradle/
-│   └── libs.versions.toml
+│   ├── proguard-rules.pro
+│   └── src/
+│       ├── main/
+│       │   ├── AndroidManifest.xml
+│       │   ├── java/com/bedrock/addonsmanager/
+│       │   │   ├── BedrockAddonApplication.kt
+│       │   │   ├── MainActivity.kt
+│       │   │   ├── core/curseforge/
+│       │   │   │   ├── CurseForgeClient.kt
+│       │   │   │   ├── CurseForgeRepository.kt
+│       │   │   │   └── model/
+│       │   │   ├── data/
+│       │   │   │   ├── model/
+│       │   │   │   └── source/
+│       │   │   │       ├── ConcurrentMap.kt
+│       │   │   │       ├── ContentArchive.kt
+│       │   │   │       ├── ContentFiles.kt
+│       │   │   │       ├── CurseForgeInstaller.kt
+│       │   │   │       ├── ModRepository.kt
+│       │   │   │       ├── ShellProvider.kt
+│       │   │   │       └── StoragePaths.kt
+│       │   │   └── ui/
+│       │   │       ├── components/CommonUi.kt
+│       │   │       ├── screens/
+│       │   │       │   ├── CurseForgeBrowseScreen.kt
+│       │   │       │   ├── CurseForgeDetailScreen.kt
+│       │   │       │   ├── ModManagerScreen.kt
+│       │   │       │   ├── SettingsScreen.kt
+│       │   │       │   └── WorldsScreen.kt
+│       │   │       ├── theme/
+│       │   │       └── viewmodel/
+│       │   └── res/
+│       └── test/java/com/bedrock/addonsmanager/
+│           ├── ConcurrentMapTest.kt
+│           ├── ModManagerLoadingTest.kt
+│           ├── ModPackSortingTest.kt
+│           └── ModParsingTest.kt
+├── gradle/libs.versions.toml
 ├── build.gradle.kts
 ├── settings.gradle.kts
-├── gradle.properties
 └── gradlew
 ```
 
----
-
 ## How to Build
-
-Run the Gradle wrapper:
 
 ```bash
 # Build Debug APK
@@ -132,5 +108,5 @@ Run the Gradle wrapper:
 ./gradlew testDebugUnitTest
 ```
 
-The compiled APK will be located at:
+The compiled debug APK is written to:
 `app/build/outputs/apk/debug/app-debug.apk`

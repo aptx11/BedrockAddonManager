@@ -135,7 +135,25 @@ object ShellProvider {
                 }
             }
 
-            SuFileOutputStream.open(suFile).bufferedWriter(StandardCharsets.UTF_8).use { it.write(content) }
+            val tmpFile = SuFile("$targetFilePath.tmp")
+            try {
+                SuFileOutputStream.open(tmpFile).bufferedWriter(StandardCharsets.UTF_8).use { it.write(content) }
+                try {
+                    tmpFile.setReadable(true, false)
+                    tmpFile.setWritable(true, false)
+                } catch (e: Exception) {
+                    Log.w(TAG, "chmod failed for $tmpFile", e)
+                }
+
+                val renamed = tmpFile.renameTo(suFile) || exec("mv", "-f", tmpFile.absolutePath, targetFilePath).isSuccess
+                if (!renamed) {
+                    tmpFile.delete()
+                    SuFileOutputStream.open(suFile).bufferedWriter(StandardCharsets.UTF_8).use { it.write(content) }
+                }
+            } catch (e: Exception) {
+                runCatching { if (tmpFile.exists()) tmpFile.delete() }
+                throw e
+            }
 
             try {
                 suFile.setReadable(true, false)
