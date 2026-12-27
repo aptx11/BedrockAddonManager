@@ -2,8 +2,11 @@ package com.bedrock.addonsmanager.ui.viewmodel
 
 import android.app.Application
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.bedrock.addonsmanager.core.curseforge.CurseForgeApiException
+import com.bedrock.addonsmanager.core.curseforge.CurseForgeErrorKind
 import com.bedrock.addonsmanager.core.curseforge.CurseForgeRepository
 import com.bedrock.addonsmanager.core.curseforge.model.Content
 import com.bedrock.addonsmanager.core.curseforge.model.ContentCategory
@@ -25,11 +28,14 @@ class CurseForgeBrowseViewModel(application: Application) : AndroidViewModel(app
         private const val MAX_INDEX = 10000
     }
 
+    @Immutable
     data class UiState(
         val contents: List<Content> = emptyList(),
         val isLoading: Boolean = false,
         val isRefreshing: Boolean = false,
         val error: String? = null,
+        val errorKind: CurseForgeErrorKind? = null,
+        val retryAfterSeconds: Int? = null,
         val currentPage: Int = 0,
         val totalPages: Int = 1,
         val query: String = "",
@@ -101,6 +107,8 @@ class CurseForgeBrowseViewModel(application: Application) : AndroidViewModel(app
                     isLoading = !isPullToRefresh,
                     isRefreshing = isPullToRefresh,
                     error = null,
+                    errorKind = null,
+                    retryAfterSeconds = null,
                     currentPage = targetPage,
                     scrollToTopTrigger = if (!isPullToRefresh) old.scrollToTopTrigger + 1 else old.scrollToTopTrigger
                 )
@@ -133,18 +141,36 @@ class CurseForgeBrowseViewModel(application: Application) : AndroidViewModel(app
                             isLoading = false,
                             isRefreshing = false,
                             totalPages = totalPages,
-                            apiKeyMissing = false
+                            apiKeyMissing = false,
+                            errorKind = null,
+                            retryAfterSeconds = null
                         )
                     }
                 },
                 onFailure = { error ->
                     _uiState.update { old ->
-                        val isApiKeyError = error.message?.contains("API key", ignoreCase = true) == true
+                        val apiEx = error as? CurseForgeApiException
+                        val kind = apiEx?.kind ?: if (error.message?.contains("API key", ignoreCase = true) == true) {
+                            CurseForgeErrorKind.API_KEY_MISSING
+                        } else if (error.message?.contains("Rate limited", ignoreCase = true) == true ||
+                            error.message?.contains("429") == true
+                        ) {
+                            CurseForgeErrorKind.RATE_LIMITED
+                        } else if (error is java.net.UnknownHostException ||
+                            error is java.net.SocketTimeoutException ||
+                            error is java.net.ConnectException
+                        ) {
+                            CurseForgeErrorKind.NO_INTERNET
+                        } else {
+                            CurseForgeErrorKind.GENERIC
+                        }
                         old.copy(
                             isLoading = false,
                             isRefreshing = false,
                             error = error.localizedMessage ?: "Failed to load content",
-                            apiKeyMissing = isApiKeyError
+                            errorKind = kind,
+                            retryAfterSeconds = apiEx?.retryAfterSeconds,
+                            apiKeyMissing = kind == CurseForgeErrorKind.API_KEY_MISSING
                         )
                     }
                 }

@@ -6,10 +6,12 @@ import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Environment
+import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import com.topjohnwu.superuser.io.SuFile
 import java.io.File
 
+@Immutable
 data class StorageAccessState(
     val isRootGranted: Boolean = false,
     val hasAllFilesAccess: Boolean = false,

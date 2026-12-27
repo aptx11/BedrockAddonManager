@@ -1,8 +1,4 @@
-<<<<<<< Updated upstream
-# Addon Manager for Android
-=======
 # Bedrock Addons Manager for Android
->>>>>>> Stashed changes
 
 A modern Android application built with **Kotlin** and **Jetpack Compose** (Material 3) for managing Minecraft Bedrock Resource Packs, Behavior Packs, and Skin Packs on a per-world basis, with built-in **CurseForge** browsing and installation.
 

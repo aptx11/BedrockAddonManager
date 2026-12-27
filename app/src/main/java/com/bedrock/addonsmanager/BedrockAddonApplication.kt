@@ -5,6 +5,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.bedrock.addonsmanager.core.curseforge.CurseForgeClient
 import com.bedrock.addonsmanager.data.source.CurseForgeInstaller
 import com.topjohnwu.superuser.Shell
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,9 @@ class BedrockAddonApplication : Application(), ImageLoaderFactory {
                 .setTimeout(15)
         )
 
+        // Initialize OkHttp disk cache for CurseForge API responses
+        CurseForgeClient.initCache(cacheDir)
+
         // Sweep any orphaned CurseForge downloads or temp imports from previous sessions
         appScope.launch {
             CurseForgeInstaller.cleanupOrphanedDownloads(this@BedrockAddonApplication)
@@ -48,11 +52,12 @@ class BedrockAddonApplication : Application(), ImageLoaderFactory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(50 * 1024 * 1024)
+                    .maxSizeBytes(50L * 1024L * 1024L)
                     .build()
             }
-            .crossfade(true)
-            .allowRgb565(true)
+            .crossfade(200)
+            .allowHardware(true)
+            .respectCacheHeaders(true)
             .build()
     }
 }

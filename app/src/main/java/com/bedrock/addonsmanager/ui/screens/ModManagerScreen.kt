@@ -5,6 +5,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
@@ -15,10 +17,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -31,43 +31,61 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.bedrock.addonsmanager.R
 import com.bedrock.addonsmanager.data.model.MinecraftWorld
 import com.bedrock.addonsmanager.data.model.ModPack
 import com.bedrock.addonsmanager.data.model.PackType
 import com.bedrock.addonsmanager.data.model.PackTypeFilter
 import com.bedrock.addonsmanager.data.model.SortOrder
+import com.bedrock.addonsmanager.data.source.StorageAccessState
+import com.bedrock.addonsmanager.ui.components.AppEmptyState
+import com.bedrock.addonsmanager.ui.components.AppLoadingOverlay
+import com.bedrock.addonsmanager.ui.components.AppSearchBar
+import com.bedrock.addonsmanager.ui.components.AppSortMenuButton
 import com.bedrock.addonsmanager.ui.components.ShimmerBox
+import com.bedrock.addonsmanager.ui.components.StatusBadge
 import com.bedrock.addonsmanager.ui.components.StorageAccessWarningBanner
 import com.bedrock.addonsmanager.ui.components.rememberShimmerBrush
 import com.bedrock.addonsmanager.ui.theme.*
 import com.bedrock.addonsmanager.ui.viewmodel.MainViewModel
-import com.bedrock.addonsmanager.ui.viewmodel.UiState
 import com.bedrock.addonsmanager.ui.viewmodel.shouldShowInitialPackLoader
 import java.io.File
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ModManagerScreen(
     world: MinecraftWorld?,
     viewModel: MainViewModel,
-    uiState: UiState,
+    isLoadingMods: Boolean,
+    isSaving: Boolean,
+    isImporting: Boolean,
+    storageAccess: StorageAccessState,
+    resourcePackCount: Int,
+    behaviorPackCount: Int,
+    skinPackCount: Int,
+    worldCount: Int,
+    totalPackCount: Int,
+    activeCountTotal: Int,
+    selectedPackKeys: Set<String>,
+    sortOrder: SortOrder,
+    packTypeFilter: PackTypeFilter,
     onBackToWorlds: () -> Unit,
     onOpenWorld: (MinecraftWorld) -> Unit,
     onBrowseCurseForge: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    val filteredPacks by viewModel.filteredPacks.collectAsState()
-    val filteredWorlds by viewModel.filteredWorlds.collectAsState()
-    val searchQuery by viewModel.searchQuery.collectAsState()
+    val filteredPacks by viewModel.filteredPacks.collectAsStateWithLifecycle()
+    val filteredWorlds by viewModel.filteredWorlds.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
     val hapticFeedback = LocalHapticFeedback.current
     val context = LocalContext.current
 
@@ -86,8 +104,8 @@ fun ModManagerScreen(
         uri?.let { viewModel.exportSelectedPacks(it) }
     }
 
-    val isSelectionMode = uiState.selectedPackKeys.isNotEmpty()
-    val isWorldsFilter = world == null && uiState.packTypeFilter == PackTypeFilter.WORLDS
+    val isSelectionMode = selectedPackKeys.isNotEmpty()
+    val isWorldsFilter = world == null && packTypeFilter == PackTypeFilter.WORLDS
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
@@ -104,7 +122,7 @@ fun ModManagerScreen(
                     title = {
                         Column {
                             Text(
-                                text = world?.name ?: "Local Addons",
+                                text = world?.name ?: stringResource(R.string.addons_title_local),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -113,11 +131,11 @@ fun ModManagerScreen(
                             )
                             Text(
                                 text = if (world != null) {
-                                    "${uiState.activeCountTotal} active • ${uiState.allPacks.size} installed"
+                                    stringResource(R.string.addons_subtitle_world, activeCountTotal, totalPackCount)
                                 } else {
-                                    "${uiState.allPacks.size} packs • ${uiState.worlds.size} worlds"
+                                    stringResource(R.string.addons_subtitle_local, totalPackCount, worldCount)
                                 },
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -127,7 +145,7 @@ fun ModManagerScreen(
                             IconButton(onClick = onBackToWorlds) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Back to Worlds",
+                                    contentDescription = stringResource(R.string.cd_back_to_worlds),
                                     tint = MaterialTheme.colorScheme.onSurface
                                 )
                             }
@@ -137,62 +155,30 @@ fun ModManagerScreen(
                         if (world != null) {
                             TextButton(
                                 onClick = { viewModel.selectWorld(null) },
-                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                contentPadding = PaddingValues(horizontal = AppSpacing.sm)
                             ) {
-                                Text("All Addons", fontSize = 12.sp)
+                                Text(
+                                    text = stringResource(R.string.action_all_addons),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
                             }
                         }
 
                         IconButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) {
                             Icon(
                                 imageVector = Icons.Default.FileOpen,
-                                contentDescription = "Import Addon",
+                                contentDescription = stringResource(R.string.cd_import_addon),
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
 
-                        var sortExpanded by remember { mutableStateOf(false) }
-                        Box {
-                            IconButton(onClick = { sortExpanded = true }) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Sort,
-                                    contentDescription = "Sort Mods",
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = sortExpanded,
-                                onDismissRequest = { sortExpanded = false },
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                shape = MaterialTheme.shapes.medium
-                            ) {
-                                SortOrder.entries.forEach { order ->
-                                    val selected = uiState.sortOrder == order
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = order.label,
-                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        },
-                                        trailingIcon = if (selected) {
-                                            {
-                                                Icon(
-                                                    imageVector = Icons.Default.Check,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        } else null,
-                                        onClick = {
-                                            viewModel.setSortOrder(order)
-                                            sortExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
+                        AppSortMenuButton(
+                            options = SortOrder.entries,
+                            selectedOption = sortOrder,
+                            optionLabel = { it.label },
+                            onOptionSelected = { viewModel.setSortOrder(it) },
+                            contentDescription = stringResource(R.string.cd_sort_mods)
+                        )
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surface,
@@ -200,51 +186,13 @@ fun ModManagerScreen(
                     )
                 )
 
-                // Search Bar
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { viewModel.setSearchQuery(it) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    placeholder = {
-                        Text(
-                            text = "Search addons by name, author, or UUID...",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.setSearchQuery("") }) {
-                                Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = "Clear search",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.extraLarge,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
-                    )
+                AppSearchBar(
+                    query = searchQuery,
+                    onQueryChange = { viewModel.setSearchQuery(it) },
+                    placeholder = stringResource(R.string.addons_search_hint),
+                    modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = AppSpacing.xs)
                 )
 
-                // Filter Chips: All / Behavior Packs / Resource Packs / Skin Packs (/ Worlds)
                 val availableFilters = remember(world) {
                     if (world != null) {
                         listOf(
@@ -259,33 +207,38 @@ fun ModManagerScreen(
                 }
                 FilterChipGroup(
                     filters = availableFilters,
-                    uiState = uiState,
-                    currentFilter = uiState.packTypeFilter,
+                    totalPackCount = totalPackCount,
+                    resourcePackCount = resourcePackCount,
+                    behaviorPackCount = behaviorPackCount,
+                    skinPackCount = skinPackCount,
+                    worldCount = worldCount,
+                    currentFilter = packTypeFilter,
                     onFilterChange = { viewModel.setPackTypeFilter(it) },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = AppSpacing.lg, vertical = 6.dp)
                 )
 
-                // Batch Selection Header
                 if (!isWorldsFilter) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                            .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.xxs),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         val count = filteredPacks.size
                         Text(
-                            text = "$count ${if (count == 1) "addon" else "addons"} shown",
-                            style = MaterialTheme.typography.labelMedium,
+                            text = pluralStringResource(R.plurals.addons_shown_count, count, count),
+                            style = MaterialTheme.typography.labelMedium.tabular(),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
                             if (filteredPacks.isNotEmpty()) {
-                                val allVisibleSelected = filteredPacks.all { uiState.selectedPackKeys.contains(it.uniqueKey) }
+                                val allVisibleSelected = remember(filteredPacks, selectedPackKeys) {
+                                    filteredPacks.all { selectedPackKeys.contains(it.uniqueKey) }
+                                }
                                 TextButton(
                                     onClick = {
                                         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -294,22 +247,23 @@ fun ModManagerScreen(
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = if (allVisibleSelected) "Deselect All" else "Select All",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        text = stringResource(
+                                            if (allVisibleSelected) R.string.action_deselect_all else R.string.action_select_all
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.primary
                                     )
                                 }
                             }
 
-                            if (isSelectionMode) {
+                            AnimatedVisibility(visible = isSelectionMode) {
                                 TextButton(
                                     onClick = { viewModel.clearSelection() },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    contentPadding = PaddingValues(horizontal = AppSpacing.sm, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = "Clear (${uiState.selectedPackKeys.size})",
-                                        fontSize = 12.sp,
+                                        text = stringResource(R.string.action_clear_count, selectedPackKeys.size),
+                                        style = MaterialTheme.typography.labelMedium.tabular(),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -319,15 +273,140 @@ fun ModManagerScreen(
                 }
 
                 if (LocalIsAmoledBlack.current) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                 }
             }
         },
-        bottomBar = {
+        containerColor = MaterialTheme.colorScheme.background
+    ) { paddingValues ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+        ) {
+            PullToRefreshBox(
+                isRefreshing = isLoadingMods && (filteredPacks.isNotEmpty() || filteredWorlds.isNotEmpty()),
+                onRefresh = {
+                    viewModel.refreshCurrentAddons(forceRefresh = true)
+                    viewModel.refreshWorlds(forceRefresh = true)
+                },
+                modifier = Modifier.fillMaxSize()
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (storageAccess.statusReason != null && !isLoadingMods) {
+                        StorageAccessWarningBanner(
+                            storageAccess = storageAccess,
+                            onRetry = { viewModel.refreshWorldsAndLocalPacks(forceRefresh = true) },
+                            onOpenSettings = onOpenSettings,
+                            context = context,
+                            modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = 6.dp)
+                        )
+                    }
+
+                    when {
+                        isWorldsFilter -> {
+                            val matchingWorlds = remember(filteredWorlds, searchQuery) {
+                                if (searchQuery.isBlank()) filteredWorlds
+                                else filteredWorlds.filter {
+                                    it.name.contains(searchQuery, ignoreCase = true) ||
+                                        it.folderName.contains(searchQuery, ignoreCase = true)
+                                }
+                            }
+                            if (matchingWorlds.isEmpty()) {
+                                AddonsEmptyState(
+                                    title = stringResource(R.string.addons_empty_worlds_title),
+                                    subtitle = stringResource(R.string.addons_empty_worlds_subtitle),
+                                    hasSearch = searchQuery.isNotBlank(),
+                                    onClearSearch = { viewModel.setSearchQuery("") },
+                                    onImport = { importLauncher.launch(arrayOf("*/*")) },
+                                    onBrowseCurseForge = onBrowseCurseForge
+                                )
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(AppSpacing.lg),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    items(
+                                        items = matchingWorlds,
+                                        key = { it.worldPath },
+                                        contentType = { "world_card" }
+                                    ) { worldItem ->
+                                        WorldCard(
+                                            world = worldItem,
+                                            onClick = { onOpenWorld(worldItem) },
+                                            modifier = Modifier.animateItem()
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        shouldShowInitialPackLoader(isLoadingMods, filteredPacks) -> {
+                            ModPackSkeleton()
+                        }
+
+                        filteredPacks.isEmpty() -> {
+                            AddonsEmptyState(
+                                title = if (searchQuery.isNotEmpty()) {
+                                    stringResource(R.string.addons_empty_search_title)
+                                } else {
+                                    stringResource(R.string.addons_empty_type_title, packTypeFilter.displayName)
+                                },
+                                subtitle = if (searchQuery.isNotEmpty()) {
+                                    stringResource(R.string.addons_empty_search_subtitle)
+                                } else {
+                                    stringResource(R.string.addons_empty_type_subtitle)
+                                },
+                                hasSearch = searchQuery.isNotEmpty(),
+                                onClearSearch = { viewModel.setSearchQuery("") },
+                                onImport = { importLauncher.launch(arrayOf("*/*")) },
+                                onBrowseCurseForge = onBrowseCurseForge
+                            )
+                        }
+
+                        else -> {
+                            LazyColumn(
+                                contentPadding = PaddingValues(
+                                    start = AppSpacing.lg,
+                                    end = AppSpacing.lg,
+                                    top = AppSpacing.sm,
+                                    bottom = if (isSelectionMode) 124.dp else AppSpacing.lg
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(
+                                    items = filteredPacks,
+                                    key = { it.uniqueKey },
+                                    contentType = { "mod_pack_card" }
+                                ) { pack ->
+                                    val isSelected = selectedPackKeys.contains(pack.uniqueKey)
+                                    ModPackCard(
+                                        pack = pack,
+                                        showActivationSwitch = world != null && pack.packType != PackType.SKIN,
+                                        isSelected = isSelected,
+                                        isSelectionMode = isSelectionMode,
+                                        onSelectToggle = { viewModel.togglePackSelection(pack.uniqueKey) },
+                                        onActiveToggle = { viewModel.togglePackActive(pack) },
+                                        onDeleteClick = { packToDelete = pack },
+                                        modifier = Modifier.animateItem()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Floating multi-select action bar
             AnimatedVisibility(
                 visible = isSelectionMode,
-                enter = slideInVertically(initialOffsetY = { it }),
-                exit = slideOutVertically(targetOffsetY = { it })
+                enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+                exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm)
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -335,15 +414,13 @@ fun ModManagerScreen(
                     shadowElevation = 8.dp,
                     shape = MaterialTheme.shapes.large,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -351,22 +428,28 @@ fun ModManagerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${uiState.selectedPackKeys.size} selected",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = stringResource(R.string.addons_selected_count, selectedPackKeys.size),
+                                style = MaterialTheme.typography.titleSmall.tabular(),
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             TextButton(
-                                onClick = { viewModel.clearSelection() },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                onClick = {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    viewModel.clearSelection()
+                                },
+                                contentPadding = PaddingValues(horizontal = AppSpacing.sm, vertical = 0.dp)
                             ) {
-                                Text("Deselect All", fontSize = 12.sp)
+                                Text(
+                                    text = stringResource(R.string.action_deselect_all),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
                             }
                         }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                         ) {
                             if (world != null) {
                                 FilledTonalButton(
@@ -375,12 +458,19 @@ fun ModManagerScreen(
                                         viewModel.batchActivateSelected()
                                     },
                                     shape = MaterialTheme.shapes.small,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    modifier = Modifier.weight(1f)
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 42.dp)
                                 ) {
-                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Enable", fontSize = 12.sp, maxLines = 1)
+                                    Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm))
+                                    Spacer(modifier = Modifier.width(AppSpacing.xs))
+                                    Text(
+                                        text = stringResource(R.string.action_enable),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
 
                                 OutlinedButton(
@@ -389,17 +479,25 @@ fun ModManagerScreen(
                                         viewModel.batchDeactivateSelected()
                                     },
                                     shape = MaterialTheme.shapes.small,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                    modifier = Modifier.weight(1f)
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 42.dp)
                                 ) {
-                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Disable", fontSize = 12.sp, maxLines = 1)
+                                    Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm))
+                                    Spacer(modifier = Modifier.width(AppSpacing.xs))
+                                    Text(
+                                        text = stringResource(R.string.action_disable),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
 
                             FilledTonalButton(
                                 onClick = {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     val selected = viewModel.selectedPacks()
                                     val defaultName = if (selected.size == 1) {
                                         "${selected.first().folderName}.mcpack"
@@ -409,180 +507,60 @@ fun ModManagerScreen(
                                     exportLauncher.launch(defaultName)
                                 },
                                 shape = MaterialTheme.shapes.small,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
                             ) {
-                                Icon(Icons.Default.IosShare, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Export", fontSize = 12.sp, maxLines = 1)
+                                Icon(Icons.Default.IosShare, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm))
+                                Spacer(modifier = Modifier.width(AppSpacing.xs))
+                                Text(
+                                    text = stringResource(R.string.action_export),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
 
                             Button(
-                                onClick = { showBatchDeleteConfirm = true },
+                                onClick = {
+                                    hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    showBatchDeleteConfirm = true
+                                },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.error,
                                     contentColor = MaterialTheme.colorScheme.onError
                                 ),
                                 shape = MaterialTheme.shapes.small,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.weight(1f)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 42.dp)
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Delete", fontSize = 12.sp, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { paddingValues ->
-        PullToRefreshBox(
-            isRefreshing = uiState.isLoadingMods && (filteredPacks.isNotEmpty() || filteredWorlds.isNotEmpty()),
-            onRefresh = {
-                viewModel.refreshCurrentAddons()
-                viewModel.refreshWorlds()
-            },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                if (uiState.storageAccess.statusReason != null && !uiState.isLoadingMods) {
-                    StorageAccessWarningBanner(
-                        storageAccess = uiState.storageAccess,
-                        onRetry = { viewModel.refreshWorldsAndLocalPacks() },
-                        onOpenSettings = onOpenSettings,
-                        context = context,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                    )
-                }
-
-                when {
-                    isWorldsFilter -> {
-                        val matchingWorlds = remember(filteredWorlds, searchQuery) {
-                            if (searchQuery.isBlank()) filteredWorlds
-                            else filteredWorlds.filter {
-                                it.name.contains(searchQuery, ignoreCase = true) ||
-                                    it.folderName.contains(searchQuery, ignoreCase = true)
-                            }
-                        }
-                        if (matchingWorlds.isEmpty()) {
-                            AddonsEmptyState(
-                                title = "No Local Worlds Found",
-                                subtitle = "Import a .mcworld file or adjust your search.",
-                                hasSearch = searchQuery.isNotBlank(),
-                                onClearSearch = { viewModel.setSearchQuery("") },
-                                onImport = { importLauncher.launch(arrayOf("*/*")) },
-                                onBrowseCurseForge = onBrowseCurseForge
-                            )
-                        } else {
-                            LazyColumn(
-                                contentPadding = PaddingValues(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxSize()
-                            ) {
-                                items(matchingWorlds, key = { it.worldPath }) { worldItem ->
-                                    WorldCard(
-                                        world = worldItem,
-                                        onClick = { onOpenWorld(worldItem) },
-                                        modifier = Modifier.animateItem()
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    shouldShowInitialPackLoader(uiState.isLoadingMods, filteredPacks) -> {
-                        ModPackSkeleton()
-                    }
-
-                    filteredPacks.isEmpty() -> {
-                        AddonsEmptyState(
-                            title = if (searchQuery.isNotEmpty()) "No Matching Addons" else "No ${uiState.packTypeFilter.displayName} Found",
-                            subtitle = if (searchQuery.isNotEmpty()) {
-                                "Try a different search term or clear filters."
-                            } else {
-                                "Import a .mcpack / .mcaddon archive from your device or browse CurseForge."
-                            },
-                            hasSearch = searchQuery.isNotEmpty(),
-                            onClearSearch = { viewModel.setSearchQuery("") },
-                            onImport = { importLauncher.launch(arrayOf("*/*")) },
-                            onBrowseCurseForge = onBrowseCurseForge
-                        )
-                    }
-
-                    else -> {
-                        LazyColumn(
-                            contentPadding = PaddingValues(
-                                start = 16.dp,
-                                end = 16.dp,
-                                top = 8.dp,
-                                bottom = if (isSelectionMode) 110.dp else 16.dp
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            items(
-                                items = filteredPacks,
-                                key = { it.uniqueKey },
-                                contentType = { null }
-                            ) { pack ->
-                                val isSelected = uiState.selectedPackKeys.contains(pack.uniqueKey)
-                                ModPackCard(
-                                    pack = pack,
-                                    showActivationSwitch = world != null && pack.packType != PackType.SKIN,
-                                    isSelected = isSelected,
-                                    isSelectionMode = isSelectionMode,
-                                    onSelectToggle = { viewModel.togglePackSelection(pack.uniqueKey) },
-                                    onActiveToggle = { viewModel.togglePackActive(pack) },
-                                    onDeleteClick = { packToDelete = pack },
-                                    modifier = Modifier.animateItem()
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (uiState.isSaving || uiState.isImporting) {
-                Surface(
-                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                            shape = MaterialTheme.shapes.medium,
-                            border = amoledSurfaceBorder()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(20.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(16.dp))
+                                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm))
+                                Spacer(modifier = Modifier.width(AppSpacing.xs))
                                 Text(
-                                    text = if (uiState.isImporting) "Importing addon..." else "Updating files...",
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    style = MaterialTheme.typography.bodyMedium
+                                    text = stringResource(R.string.action_delete),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                     }
                 }
+            }
+
+            if (isSaving || isImporting) {
+                AppLoadingOverlay(
+                    message = stringResource(
+                        if (isImporting) R.string.addons_importing else R.string.addons_updating
+                    )
+                )
             }
         }
     }
 
-    // Single Delete Confirmation Dialog
     packToDelete?.let { pack ->
         AlertDialog(
             onDismissRequest = { packToDelete = null },
@@ -594,11 +572,11 @@ fun ModManagerScreen(
                 )
             },
             title = {
-                Text("Delete Addon Permanently?", color = MaterialTheme.colorScheme.onSurface)
+                Text(stringResource(R.string.addons_delete_title), color = MaterialTheme.colorScheme.onSurface)
             },
             text = {
                 Text(
-                    text = "Are you sure you want to delete \"${pack.name}\"? This will permanently remove it from storage and clean up all world references.",
+                    text = stringResource(R.string.addons_delete_body, pack.name),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
@@ -615,12 +593,12 @@ fun ModManagerScreen(
                         contentColor = MaterialTheme.colorScheme.onError
                     )
                 ) {
-                    Text("Delete", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_delete), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { packToDelete = null }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -628,9 +606,8 @@ fun ModManagerScreen(
         )
     }
 
-    // Batch Delete Confirmation Dialog showing exact item count
     if (showBatchDeleteConfirm) {
-        val count = uiState.selectedPackKeys.size
+        val count = selectedPackKeys.size
         AlertDialog(
             onDismissRequest = { showBatchDeleteConfirm = false },
             icon = {
@@ -642,13 +619,13 @@ fun ModManagerScreen(
             },
             title = {
                 Text(
-                    text = "Delete $count Selected ${if (count == 1) "Addon" else "Addons"}?",
+                    text = pluralStringResource(R.plurals.addons_batch_delete_title, count, count),
                     color = MaterialTheme.colorScheme.onSurface
                 )
             },
             text = {
                 Text(
-                    text = "This will permanently delete $count ${if (count == 1) "pack" else "packs"} from device storage and remove all references from your Minecraft worlds.",
+                    text = pluralStringResource(R.plurals.addons_batch_delete_body, count, count),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             },
@@ -664,12 +641,12 @@ fun ModManagerScreen(
                         contentColor = MaterialTheme.colorScheme.onError
                     )
                 ) {
-                    Text("Delete $count", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_delete_count, count), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showBatchDeleteConfirm = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
             },
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -687,66 +664,39 @@ private fun AddonsEmptyState(
     onImport: () -> Unit,
     onBrowseCurseForge: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    AppEmptyState(
+        icon = if (hasSearch) Icons.Default.SearchOff else Icons.Default.ExtensionOff,
+        title = title,
+        subtitle = subtitle
     ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.size(76.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = if (hasSearch) Icons.Default.SearchOff else Icons.Default.ExtensionOff,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(38.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(16.dp))
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(22.dp))
         if (hasSearch) {
-            FilledTonalButton(onClick = onClearSearch) {
-                Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(18.dp))
+            FilledTonalButton(
+                onClick = onClearSearch,
+                modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
+            ) {
+                Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm + 2.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Clear Search")
+                Text(stringResource(R.string.action_clear_search))
             }
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)) {
                 Button(
                     onClick = onImport,
-                    shape = MaterialTheme.shapes.small
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                 ) {
-                    Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm + 2.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Import Addon", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_import_addon), fontWeight = FontWeight.Bold)
                 }
                 FilledTonalButton(
                     onClick = onBrowseCurseForge,
-                    shape = MaterialTheme.shapes.small
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                 ) {
-                    Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm + 2.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Browse CurseForge", fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(R.string.action_browse_curseforge), fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -768,27 +718,29 @@ fun ModPackCard(
     val density = LocalListDensity.current
     val isCompact = density == ListDensity.COMPACT
     val isAmoled = LocalIsAmoledBlack.current
+    val scheme = MaterialTheme.colorScheme
     val hapticFeedback = LocalHapticFeedback.current
+    val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
 
     Card(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
             containerColor = if (isSelected) {
-                MaterialTheme.colorScheme.secondaryContainer
+                scheme.secondaryContainer.copy(alpha = 0.85f)
             } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
+                scheme.surfaceContainerLow
             }
         ),
         elevation = CardDefaults.cardElevation(
-            defaultElevation = if (isAmoled) 0.dp else if (isSelected) 3.dp else 1.dp,
-            pressedElevation = 4.dp
+            defaultElevation = if (isAmoled) 0.dp else if (isSelected) 2.dp else 1.dp,
+            pressedElevation = 3.dp
         ),
         border = when {
-            isSelected -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
-            pack.isActive -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
-            isAmoled -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+            isSelected -> BorderStroke(1.5.dp, scheme.primary)
+            pack.isActive -> BorderStroke(1.dp, scheme.primary.copy(alpha = 0.5f))
+            isAmoled -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.72f))
+            else -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f))
         },
         modifier = modifier
             .fillMaxWidth()
@@ -796,6 +748,7 @@ fun ModPackCard(
             .combinedClickable(
                 onClick = {
                     if (isSelectionMode) {
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectToggle()
                     } else {
                         expanded = !expanded
@@ -811,7 +764,7 @@ fun ModPackCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(if (isCompact) 8.dp else 12.dp)
+                .padding(if (isCompact) AppSpacing.sm else AppSpacing.md)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -820,29 +773,30 @@ fun ModPackCard(
                 Checkbox(
                     checked = isSelected,
                     onCheckedChange = {
-                        hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectToggle()
                     },
                     colors = CheckboxDefaults.colors(
-                        checkedColor = MaterialTheme.colorScheme.primary,
-                        checkmarkColor = MaterialTheme.colorScheme.onPrimary,
-                        uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        checkedColor = scheme.primary,
+                        checkmarkColor = scheme.onPrimary,
+                        uncheckedColor = scheme.onSurfaceVariant
                     )
                 )
 
-                val iconSize = if (isCompact) 40.dp else 54.dp
+                val iconSize = if (isCompact) AppDimens.packIconCompact else AppDimens.packIconCozy
+                val iconPx = if (isCompact) 126 else 162
                 Box(
                     modifier = Modifier
                         .size(iconSize)
                         .clip(MaterialTheme.shapes.small)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        .background(scheme.surfaceContainerHighest),
                     contentAlignment = Alignment.Center
                 ) {
                     if (pack.iconLocalPath != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
+                            model = ImageRequest.Builder(context)
                                 .data(File(pack.iconLocalPath))
-                                .size(128, 128)
+                                .size(iconPx, iconPx)
                                 .crossfade(true)
                                 .build(),
                             contentDescription = pack.name,
@@ -857,121 +811,105 @@ fun ModPackCard(
                                 PackType.SKIN -> Icons.Default.Face
                             },
                             contentDescription = null,
-                            tint = if (pack.isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (pack.isActive) scheme.primary else scheme.onSurfaceVariant,
                             modifier = Modifier.size(if (isCompact) 22.dp else 26.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(if (isCompact) 8.dp else 12.dp))
+                Spacer(modifier = Modifier.width(if (isCompact) AppSpacing.sm else AppSpacing.md))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = pack.name,
                         style = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
 
                     Spacer(modifier = Modifier.height(3.dp))
 
-                    // Metadata badges: Pack Type, Version tuple, Size, Active
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val (badgeBg, badgeFg) = when (pack.packType) {
-                            PackType.RESOURCE -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
-                            PackType.BEHAVIOR -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
-                            PackType.SKIN -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                            PackType.RESOURCE -> scheme.primaryContainer.copy(alpha = 0.72f) to scheme.onPrimaryContainer
+                            PackType.BEHAVIOR -> scheme.tertiaryContainer.copy(alpha = 0.72f) to scheme.onTertiaryContainer
+                            PackType.SKIN -> scheme.secondaryContainer.copy(alpha = 0.72f) to scheme.onSecondaryContainer
                         }
-                        Surface(
-                            shape = MaterialTheme.shapes.extraSmall,
-                            color = badgeBg
-                        ) {
-                            Text(
-                                text = pack.packTypeDisplayName,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = badgeFg,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-
-                        Surface(
-                            shape = MaterialTheme.shapes.extraSmall,
-                            color = MaterialTheme.colorScheme.surfaceContainerHighest
-                        ) {
-                            Text(
-                                text = pack.formattedVersionArray,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-
+                        StatusBadge(
+                            text = pack.packType.shortBadge,
+                            containerColor = badgeBg,
+                            contentColor = badgeFg
+                        )
+                        StatusBadge(
+                            text = "v${pack.versionString}",
+                            containerColor = scheme.surfaceContainerHighest,
+                            contentColor = scheme.onSurfaceVariant,
+                            useTabularNumerals = true
+                        )
                         if (pack.fileSize > 0) {
                             Text(
                                 text = pack.formattedFileSize,
-                                fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                fontWeight = FontWeight.Normal,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                         }
                     }
 
                     if (!isCompact && pack.description.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(AppSpacing.xs))
                         Text(
                             text = pack.description,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = scheme.onSurfaceVariant,
                             maxLines = if (expanded) 8 else 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // Conflict & dependency warnings
                     if (pack.hasDuplicateUuid || pack.missingDependencies.isNotEmpty() || pack.isActive) {
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(AppSpacing.xs))
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (pack.isActive) {
-                                Surface(
-                                    shape = MaterialTheme.shapes.extraSmall,
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Text(
-                                        text = "ACTIVE",
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
+                                StatusBadge(
+                                    text = stringResource(R.string.status_active),
+                                    containerColor = scheme.primaryContainer.copy(alpha = 0.65f),
+                                    contentColor = scheme.onPrimaryContainer,
+                                    leadingDotColor = scheme.primary
+                                )
                             }
                             if (pack.hasDuplicateUuid) {
-                                WarningBadge(
-                                    icon = Icons.Default.Warning,
-                                    text = "Duplicate UUID"
+                                StatusBadge(
+                                    text = stringResource(R.string.addons_duplicate_uuid),
+                                    containerColor = scheme.errorContainer.copy(alpha = 0.68f),
+                                    contentColor = scheme.onErrorContainer,
+                                    leadingIcon = Icons.Default.Warning,
+                                    borderColor = scheme.error.copy(alpha = 0.35f)
                                 )
                             }
                             if (pack.missingDependencies.isNotEmpty()) {
-                                WarningBadge(
-                                    icon = Icons.Default.LinkOff,
-                                    text = "${pack.missingDependencies.size} missing dep(s)"
+                                StatusBadge(
+                                    text = stringResource(R.string.addons_missing_deps, pack.missingDependencies.size),
+                                    containerColor = scheme.errorContainer.copy(alpha = 0.68f),
+                                    contentColor = scheme.onErrorContainer,
+                                    leadingIcon = Icons.Default.LinkOff,
+                                    borderColor = scheme.error.copy(alpha = 0.35f),
+                                    useTabularNumerals = true
                                 )
                             }
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(AppSpacing.xs))
 
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -991,104 +929,70 @@ fun ModPackCard(
                         onClick = {
                             hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onDeleteClick()
-                        },
-                        modifier = Modifier.size(if (isCompact) 32.dp else 36.dp)
+                        }
                     ) {
                         Icon(
                             imageVector = Icons.Default.Delete,
-                            contentDescription = "Delete Mod",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(if (isCompact) 18.dp else 20.dp)
+                            contentDescription = stringResource(R.string.cd_delete_mod),
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(AppDimens.iconMd)
                         )
                     }
                 }
             }
 
-            // Expandable detail section
             if (expanded) {
                 HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.padding(vertical = 8.dp)
+                    color = scheme.outlineVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.padding(vertical = AppSpacing.sm)
                 )
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 8.dp)
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.xs),
+                    modifier = Modifier.padding(horizontal = AppSpacing.sm)
                 ) {
                     if (pack.authors.isNotEmpty()) {
                         Text(
-                            text = "Authors: ${pack.authors.joinToString(", ")}",
+                            text = stringResource(R.string.addons_authors, pack.authors.joinToString(", ")),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = scheme.onSurface
                         )
                     }
                     pack.minEngineVersion?.let { minEng ->
                         Text(
-                            text = "Min Engine Version: $minEng",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = stringResource(R.string.addons_min_engine, minEng),
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = scheme.onSurfaceVariant
                         )
                     }
                     Text(
-                        text = "Folder: ${pack.folderName}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = stringResource(R.string.addons_folder, pack.folderName),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = scheme.onSurfaceVariant
                     )
                     Text(
-                        text = "UUID: ${pack.uuid}",
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = stringResource(R.string.addons_uuid, pack.uuid),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = scheme.onSurfaceVariant
                     )
                     if (pack.hasDuplicateUuid) {
                         Text(
-                            text = "Conflict: Another installed pack shares this header UUID.",
+                            text = stringResource(R.string.addons_conflict_uuid),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
+                            color = scheme.error
                         )
                     }
                     if (pack.missingDependencies.isNotEmpty()) {
                         Text(
-                            text = "Missing dependency UUID(s): ${pack.missingDependencies.joinToString(", ")}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.error
+                            text = stringResource(
+                                R.string.addons_missing_deps_detail,
+                                pack.missingDependencies.joinToString(", ")
+                            ),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = scheme.error
                         )
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun WarningBadge(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    text: String
-) {
-    Surface(
-        shape = MaterialTheme.shapes.extraSmall,
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = text,
-                tint = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.size(11.dp)
-            )
-            Spacer(modifier = Modifier.width(3.dp))
-            Text(
-                text = text,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onErrorContainer
-            )
         }
     }
 }
@@ -1099,14 +1003,14 @@ private fun ModPackSkeleton() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .padding(AppSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         repeat(6) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = MaterialTheme.shapes.medium,
-                border = amoledSurfaceBorder(),
+                border = amoledSurfaceBorder(subtle = true),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(84.dp)
@@ -1114,13 +1018,13 @@ private fun ModPackSkeleton() {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(12.dp),
+                        .padding(AppSpacing.md),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ShimmerBox(shape = MaterialTheme.shapes.small, brush = brush, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(AppSpacing.md))
                     ShimmerBox(shape = MaterialTheme.shapes.small, brush = brush, modifier = Modifier.size(52.dp))
-                    Spacer(modifier = Modifier.width(12.dp))
+                    Spacer(modifier = Modifier.width(AppSpacing.md))
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -1147,7 +1051,7 @@ private fun ModPackSkeleton() {
                                 .height(11.dp)
                         )
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(AppSpacing.sm))
                     ShimmerBox(shape = MaterialTheme.shapes.small, brush = brush, modifier = Modifier.size(36.dp))
                 }
             }
@@ -1158,35 +1062,48 @@ private fun ModPackSkeleton() {
 @Composable
 fun FilterChipGroup(
     filters: List<PackTypeFilter>,
-    uiState: UiState,
+    totalPackCount: Int,
+    resourcePackCount: Int,
+    behaviorPackCount: Int,
+    skinPackCount: Int,
+    worldCount: Int,
     currentFilter: PackTypeFilter,
     onFilterChange: (PackTypeFilter) -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+        contentPadding = PaddingValues(horizontal = AppSpacing.xxs),
         modifier = modifier
     ) {
-        items(filters, key = { it.name }) { filter ->
+        items(
+            items = filters,
+            key = { it.name },
+            contentType = { "filter_chip" }
+        ) { filter ->
             val count = when (filter) {
-                PackTypeFilter.ALL -> uiState.allPacks.size
-                PackTypeFilter.RESOURCE -> uiState.resourcePacks.size
-                PackTypeFilter.BEHAVIOR -> uiState.behaviorPacks.size
-                PackTypeFilter.SKIN -> uiState.skinPacks.size
-                PackTypeFilter.WORLDS -> uiState.worlds.size
+                PackTypeFilter.ALL -> totalPackCount
+                PackTypeFilter.RESOURCE -> resourcePackCount
+                PackTypeFilter.BEHAVIOR -> behaviorPackCount
+                PackTypeFilter.SKIN -> skinPackCount
+                PackTypeFilter.WORLDS -> worldCount
             }
             val selected = currentFilter == filter
             FilterChip(
                 selected = selected,
                 onClick = { onFilterChange(filter) },
-                label = { Text("${filter.displayName} ($count)") },
+                label = {
+                    Text(
+                        text = "${filter.displayName} ($count)",
+                        style = MaterialTheme.typography.labelMedium.tabular()
+                    )
+                },
                 leadingIcon = if (selected) {
                     {
                         Icon(
                             imageVector = Icons.Default.Check,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(AppDimens.iconSm)
                         )
                     }
                 } else null,

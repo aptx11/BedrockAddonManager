@@ -5,9 +5,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
@@ -27,13 +39,16 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -54,45 +69,53 @@ import com.bedrock.addonsmanager.ui.viewmodel.CurseForgeBrowseViewModel
 import com.bedrock.addonsmanager.ui.viewmodel.CurseForgeDetailViewModel
 import com.bedrock.addonsmanager.ui.viewmodel.MainViewModel
 
-private object AppRoute {
-    const val WORLDS = "worlds"
-    const val ADDONS = "addons"
-    const val CURSEFORGE = "curseforge"
-    const val CURSEFORGE_DETAIL = "curseforge_detail/{contentId}"
-    const val SETTINGS = "settings"
+private sealed class AppRoute(val route: String) {
+    data object Worlds : AppRoute("worlds")
+    data object Addons : AppRoute("addons")
+    data object CurseForge : AppRoute("curseforge")
+    data object Settings : AppRoute("settings")
+    data object CurseForgeDetail : AppRoute("curseforge_detail/{$ARG_CONTENT_ID}") {
+        fun createRoute(contentId: Int): String = "curseforge_detail/$contentId"
+    }
 
-    fun curseForgeDetail(contentId: Int): String = "curseforge_detail/$contentId"
+    companion object {
+        const val ARG_CONTENT_ID = "contentId"
+    }
 }
 
 private data class TopLevelDestination(
-    val route: String,
-    val label: String,
+    val route: AppRoute,
+    @StringRes val labelRes: Int,
     val icon: ImageVector
 )
+
+private const val TAB_FADE_IN_MS = 220
+private const val TAB_FADE_OUT_MS = 160
+private const val DETAIL_SLIDE_MS = 280
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
     private val themeViewModel: ThemeViewModel by viewModels()
     private val curseForgeBrowseViewModel: CurseForgeBrowseViewModel by viewModels()
-    private val curseForgeDetailViewModel: CurseForgeDetailViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
         setContent {
-            val themeSettings by themeViewModel.themeSettings.collectAsState()
+            val themeSettings by themeViewModel.themeSettings.collectAsStateWithLifecycle()
 
             BedrockAddonManagerTheme(settings = themeSettings) {
-                val uiState by viewModel.uiState.collectAsState()
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
                 val snackbarHostState = remember { SnackbarHostState() }
                 val navController = rememberNavController()
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentDestination = navBackStackEntry?.destination
                 val isAmoled = LocalIsAmoledBlack.current
+                val retryLabel = stringResource(R.string.action_retry)
 
-                val navigateToTab: (String) -> Unit = { route ->
-                    navController.navigate(route) {
+                val navigateToTab: (AppRoute) -> Unit = { destination ->
+                    navController.navigate(destination.route) {
                         popUpTo(navController.graph.findStartDestination().id) {
                             saveState = true
                         }
@@ -107,7 +130,7 @@ class MainActivity : ComponentActivity() {
                     val retryAction = uiState.retryMessageAction
                     val result = snackbarHostState.showSnackbar(
                         message = message,
-                        actionLabel = if (retryAction != null) "Retry" else null,
+                        actionLabel = if (retryAction != null) retryLabel else null,
                         duration = if (retryAction != null) SnackbarDuration.Long else SnackbarDuration.Short
                     )
                     viewModel.clearUserMessage()
@@ -116,14 +139,14 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val showBottomBar = currentDestination?.route != AppRoute.CURSEFORGE_DETAIL
+                val showBottomBar = currentDestination?.route != AppRoute.CurseForgeDetail.route
 
                 val topDestinations = remember {
                     listOf(
-                        TopLevelDestination(AppRoute.WORLDS, "Worlds", Icons.Default.Public),
-                        TopLevelDestination(AppRoute.ADDONS, "Addons", Icons.Default.Extension),
-                        TopLevelDestination(AppRoute.CURSEFORGE, "CurseForge", Icons.Default.Cloud),
-                        TopLevelDestination(AppRoute.SETTINGS, "Settings", Icons.Default.Settings)
+                        TopLevelDestination(AppRoute.Worlds, R.string.nav_worlds, Icons.Default.Public),
+                        TopLevelDestination(AppRoute.Addons, R.string.nav_addons, Icons.Default.Extension),
+                        TopLevelDestination(AppRoute.CurseForge, R.string.nav_curseforge, Icons.Default.Cloud),
+                        TopLevelDestination(AppRoute.Settings, R.string.nav_settings, Icons.Default.Settings)
                     )
                 }
 
@@ -132,7 +155,17 @@ class MainActivity : ComponentActivity() {
                     containerColor = MaterialTheme.colorScheme.background,
                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                     bottomBar = {
-                        if (showBottomBar) {
+                        AnimatedVisibility(
+                            visible = showBottomBar,
+                            enter = expandVertically(
+                                animationSpec = tween(DETAIL_SLIDE_MS),
+                                expandFrom = Alignment.Top
+                            ) + fadeIn(animationSpec = tween(TAB_FADE_IN_MS)),
+                            exit = shrinkVertically(
+                                animationSpec = tween(DETAIL_SLIDE_MS),
+                                shrinkTowards = Alignment.Top
+                            ) + fadeOut(animationSpec = tween(TAB_FADE_OUT_MS))
+                        ) {
                             Column {
                                 if (isAmoled) {
                                     HorizontalDivider(
@@ -146,20 +179,23 @@ class MainActivity : ComponentActivity() {
                                     } else {
                                         MaterialTheme.colorScheme.surfaceContainer
                                     },
-                                    tonalElevation = if (isAmoled) 0.dp else 3.dp
+                                    tonalElevation = if (isAmoled) 0.dp else 2.dp
                                 ) {
                                     topDestinations.forEach { dest ->
+                                        val label = stringResource(dest.labelRes)
                                         val selected = currentDestination?.hierarchy?.any {
-                                            it.route == dest.route ||
-                                                (dest.route == AppRoute.CURSEFORGE && it.route == AppRoute.CURSEFORGE_DETAIL)
+                                            it.route == dest.route.route ||
+                                                (dest.route == AppRoute.CurseForge && it.route == AppRoute.CurseForgeDetail.route)
                                         } == true
 
                                         NavigationBarItem(
-                                            icon = { Icon(dest.icon, contentDescription = dest.label) },
+                                            icon = { Icon(dest.icon, contentDescription = label) },
                                             label = {
                                                 Text(
-                                                    text = dest.label,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    maxLines = 1
                                                 )
                                             },
                                             selected = selected,
@@ -181,46 +217,79 @@ class MainActivity : ComponentActivity() {
                 ) { innerPadding ->
                     NavHost(
                         navController = navController,
-                        startDestination = AppRoute.WORLDS,
+                        startDestination = AppRoute.Worlds.route,
+                        enterTransition = {
+                            fadeIn(animationSpec = tween(TAB_FADE_IN_MS)) +
+                                scaleIn(initialScale = 0.96f, animationSpec = tween(TAB_FADE_IN_MS))
+                        },
+                        exitTransition = {
+                            fadeOut(animationSpec = tween(TAB_FADE_OUT_MS))
+                        },
+                        popEnterTransition = {
+                            fadeIn(animationSpec = tween(TAB_FADE_IN_MS)) +
+                                scaleIn(initialScale = 0.96f, animationSpec = tween(TAB_FADE_IN_MS))
+                        },
+                        popExitTransition = {
+                            fadeOut(animationSpec = tween(TAB_FADE_OUT_MS))
+                        },
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
+                            .imePadding()
                     ) {
-                        composable(AppRoute.WORLDS) {
+                        composable(AppRoute.Worlds.route) {
                             WorldsScreen(
                                 viewModel = viewModel,
-                                uiState = uiState,
+                                worldsCount = uiState.worlds.size,
+                                isLoadingWorlds = uiState.isLoadingWorlds,
+                                isImporting = uiState.isImporting,
+                                isRootGranted = uiState.isRootGranted,
+                                storageAccess = uiState.storageAccess,
+                                currentBasePath = uiState.currentBasePath,
+                                worldSortOrder = uiState.worldSortOrder,
                                 onWorldSelected = { world ->
                                     viewModel.selectWorld(world)
-                                    navigateToTab(AppRoute.ADDONS)
+                                    navigateToTab(AppRoute.Addons)
                                 },
-                                onOpenSettings = { navigateToTab(AppRoute.SETTINGS) },
-                                onCurseForgeClick = { navigateToTab(AppRoute.CURSEFORGE) }
+                                onOpenSettings = { navigateToTab(AppRoute.Settings) },
+                                onCurseForgeClick = { navigateToTab(AppRoute.CurseForge) }
                             )
                         }
 
-                        composable(AppRoute.ADDONS) {
+                        composable(AppRoute.Addons.route) {
                             ModManagerScreen(
                                 world = uiState.selectedWorld,
                                 viewModel = viewModel,
-                                uiState = uiState,
+                                isLoadingMods = uiState.isLoadingMods,
+                                isSaving = uiState.isSaving,
+                                isImporting = uiState.isImporting,
+                                storageAccess = uiState.storageAccess,
+                                resourcePackCount = uiState.resourcePacks.size,
+                                behaviorPackCount = uiState.behaviorPacks.size,
+                                skinPackCount = uiState.skinPacks.size,
+                                worldCount = uiState.worlds.size,
+                                totalPackCount = uiState.totalPackCount,
+                                activeCountTotal = uiState.activeCountTotal,
+                                selectedPackKeys = uiState.selectedPackKeys,
+                                sortOrder = uiState.sortOrder,
+                                packTypeFilter = uiState.packTypeFilter,
                                 onBackToWorlds = {
                                     viewModel.selectWorld(null)
-                                    navigateToTab(AppRoute.WORLDS)
+                                    navigateToTab(AppRoute.Worlds)
                                 },
                                 onOpenWorld = { world ->
                                     viewModel.selectWorld(world)
                                 },
-                                onBrowseCurseForge = { navigateToTab(AppRoute.CURSEFORGE) },
-                                onOpenSettings = { navigateToTab(AppRoute.SETTINGS) }
+                                onBrowseCurseForge = { navigateToTab(AppRoute.CurseForge) },
+                                onOpenSettings = { navigateToTab(AppRoute.Settings) }
                             )
                         }
 
-                        composable(AppRoute.CURSEFORGE) {
+                        composable(AppRoute.CurseForge.route) {
                             CurseForgeBrowseScreen(
                                 viewModel = curseForgeBrowseViewModel,
                                 onContentClick = { contentId ->
-                                    navController.navigate(AppRoute.curseForgeDetail(contentId)) {
+                                    navController.navigate(AppRoute.CurseForgeDetail.createRoute(contentId)) {
                                         launchSingleTop = true
                                     }
                                 }
@@ -228,19 +297,44 @@ class MainActivity : ComponentActivity() {
                         }
 
                         composable(
-                            route = AppRoute.CURSEFORGE_DETAIL,
-                            arguments = listOf(navArgument("contentId") { type = NavType.IntType })
+                            route = AppRoute.CurseForgeDetail.route,
+                            arguments = listOf(navArgument(AppRoute.ARG_CONTENT_ID) { type = NavType.IntType }),
+                            enterTransition = {
+                                slideInHorizontally(
+                                    initialOffsetX = { fullWidth -> fullWidth / 4 },
+                                    animationSpec = tween(DETAIL_SLIDE_MS)
+                                ) + fadeIn(animationSpec = tween(DETAIL_SLIDE_MS))
+                            },
+                            exitTransition = {
+                                slideOutHorizontally(
+                                    targetOffsetX = { fullWidth -> fullWidth / 4 },
+                                    animationSpec = tween(DETAIL_SLIDE_MS)
+                                ) + fadeOut(animationSpec = tween(TAB_FADE_OUT_MS))
+                            },
+                            popEnterTransition = {
+                                fadeIn(animationSpec = tween(TAB_FADE_IN_MS))
+                            },
+                            popExitTransition = {
+                                slideOutHorizontally(
+                                    targetOffsetX = { fullWidth -> fullWidth / 3 },
+                                    animationSpec = tween(DETAIL_SLIDE_MS)
+                                ) + fadeOut(animationSpec = tween(DETAIL_SLIDE_MS))
+                            }
                         ) { backStackEntry ->
-                            val contentId = backStackEntry.arguments?.getInt("contentId") ?: 0
+                            val contentId = backStackEntry.arguments?.getInt(AppRoute.ARG_CONTENT_ID) ?: 0
+                            // Scoped to this NavBackStackEntry so it is cleared when leaving detail screen
+                            val detailViewModel: CurseForgeDetailViewModel = viewModel(
+                                viewModelStoreOwner = backStackEntry
+                            )
                             CurseForgeDetailScreen(
-                                viewModel = curseForgeDetailViewModel,
+                                viewModel = detailViewModel,
                                 contentId = contentId,
                                 onBack = { navController.popBackStack() },
-                                onInstallComplete = { viewModel.refreshWorldsAndLocalPacks() }
+                                onInstallComplete = { viewModel.refreshWorldsAndLocalPacks(forceRefresh = true) }
                             )
                         }
 
-                        composable(AppRoute.SETTINGS) {
+                        composable(AppRoute.Settings.route) {
                             SettingsScreen(
                                 themeViewModel = themeViewModel,
                                 mainViewModel = viewModel

@@ -1,3 +1,244 @@
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Bedrock Addons Manager</string>
+
+    <!-- Navigation -->
+    <string name="nav_worlds">Worlds</string>
+    <string name="nav_addons">Addons</string>
+    <string name="nav_curseforge">CurseForge</string>
+    <string name="nav_settings">Settings</string>
+
+    <!-- Common Actions & Status -->
+    <string name="action_retry">Retry</string>
+    <string name="action_try_again">Try Again</string>
+    <string name="action_check_again">Check Again</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_apply">Apply</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_export">Export</string>
+    <string name="action_enable">Enable</string>
+    <string name="action_disable">Disable</string>
+    <string name="action_back">Back</string>
+    <string name="action_clear_search">Clear Search</string>
+    <string name="action_clear_filters">Clear Filters</string>
+    <string name="action_reset_all">Reset All</string>
+    <string name="action_select_all">Select All</string>
+    <string name="action_deselect_all">Deselect All</string>
+    <string name="action_clear_count">Clear (%1$d)</string>
+    <string name="action_change_path">Change Path</string>
+    <string name="action_grant_file_access">Grant File Access</string>
+    <string name="action_grant">Grant</string>
+    <string name="action_import_addon">Import Addon</string>
+    <string name="action_browse_curseforge">Browse CurseForge</string>
+    <string name="action_paths_settings">Paths / Settings</string>
+    <string name="action_open_in_browser">Open in Browser</string>
+    <string name="action_open_in_youtube">Open in YouTube</string>
+    <string name="action_install">Install</string>
+    <string name="action_install_latest">Install Latest</string>
+    <string name="action_installing">Installing…</string>
+    <string name="action_download_and_install">Download &amp; Install</string>
+    <string name="action_previous">Previous</string>
+    <string name="action_next">Next</string>
+    <string name="action_apply_filters">Apply Filters</string>
+    <string name="action_apply_path">Apply Path</string>
+    <string name="action_reset_default">Reset Default</string>
+    <string name="action_all_addons">All Addons</string>
+    <string name="action_delete_count">Delete %1$d</string>
+
+    <string name="status_root">ROOT</string>
+    <string name="status_no_root">NO ROOT</string>
+    <string name="status_active">ACTIVE</string>
+    <string name="status_unavailable">UNAVAILABLE</string>
+    <string name="status_granted">GRANTED</string>
+
+    <string name="cd_clear_search">Clear search</string>
+    <string name="cd_import_addon_or_world">Import Addon or World</string>
+    <string name="cd_import_addon">Import Addon</string>
+    <string name="cd_sort_worlds">Sort Worlds</string>
+    <string name="cd_sort_mods">Sort Addons</string>
+    <string name="cd_sort_by">Sort by %1$s</string>
+    <string name="cd_filters">Filters</string>
+    <string name="cd_open_world">Open World</string>
+    <string name="cd_back_to_worlds">Back to Worlds</string>
+    <string name="cd_delete_mod">Delete Addon</string>
+    <string name="cd_previous_page">Previous page</string>
+    <string name="cd_next_page">Next page</string>
+    <string name="cd_downloads">Downloads</string>
+    <string name="cd_likes">Likes</string>
+    <string name="cd_open_in_browser">Open in browser</string>
+    <string name="cd_try_install">Try Install</string>
+    <string name="cd_screenshot">Screenshot</string>
+    <string name="cd_youtube_preview">YouTube Video preview</string>
+    <string name="cd_play_video">Play video</string>
+    <string name="cd_collapse_header">Collapse header</string>
+    <string name="cd_expand_header">Expand header</string>
+    <string name="cd_search_icon">Search</string>
+
+    <!-- Worlds Screen -->
+    <string name="worlds_title">Minecraft Worlds</string>
+    <string name="worlds_search_hint">Search worlds by name or folder…</string>
+    <string name="worlds_sort_most_active">Most Active Packs</string>
+    <string name="worlds_importing">Importing package…</string>
+    <string name="worlds_badge_world">World</string>
+    <string name="worlds_modified">Modified: %1$s</string>
+    <string name="worlds_empty_search_title">No Matching Worlds</string>
+    <string name="worlds_empty_search_subtitle">Try a different world name or clear the search filter.</string>
+    <string name="worlds_empty_access_title">Storage Access Needed</string>
+    <string name="worlds_empty_title">No Minecraft Worlds Found</string>
+    <string name="worlds_empty_subtitle">Checked: %1$s/minecraftWorlds/\nImport a .mcworld archive or launch Minecraft Bedrock to create a world.</string>
+    <string name="worlds_badge_rp">RP</string>
+    <string name="worlds_badge_bp">BP</string>
+
+    <plurals name="worlds_detected_count">
+        <item quantity="one">%1$d world detected</item>
+        <item quantity="other">%1$d worlds detected</item>
+    </plurals>
+
+    <!-- Mod Manager Screen -->
+    <string name="addons_title_local">Local Addons</string>
+    <string name="addons_subtitle_world">%1$d active • %2$d installed</string>
+    <string name="addons_subtitle_local">%1$d packs • %2$d worlds</string>
+    <string name="addons_search_hint">Search addons by name, author, or UUID…</string>
+    <string name="addons_selected_count">%1$d selected</string>
+    <string name="addons_importing">Importing addon…</string>
+    <string name="addons_updating">Updating files…</string>
+    <string name="addons_empty_worlds_title">No Local Worlds Found</string>
+    <string name="addons_empty_worlds_subtitle">Import a .mcworld file or adjust your search.</string>
+    <string name="addons_empty_search_title">No Matching Addons</string>
+    <string name="addons_empty_search_subtitle">Try a different search term or clear filters.</string>
+    <string name="addons_empty_type_title">No %1$s Found</string>
+    <string name="addons_empty_type_subtitle">Import a .mcpack / .mcaddon archive from your device or browse CurseForge.</string>
+    <string name="addons_duplicate_uuid">Duplicate UUID</string>
+    <string name="addons_missing_deps">%1$d missing dep(s)</string>
+    <string name="addons_authors">Authors: %1$s</string>
+    <string name="addons_min_engine">Min Engine Version: %1$s</string>
+    <string name="addons_folder">Folder: %1$s</string>
+    <string name="addons_uuid">UUID: %1$s</string>
+    <string name="addons_conflict_uuid">Conflict: Another installed pack shares this header UUID.</string>
+    <string name="addons_missing_deps_detail">Missing dependency UUID(s): %1$s</string>
+    <string name="addons_delete_title">Delete Addon Permanently?</string>
+    <string name="addons_delete_body">Are you sure you want to delete \"%1$s\"? This will permanently remove it from storage and clean up all world references.</string>
+    <plurals name="addons_shown_count">
+        <item quantity="one">%1$d addon shown</item>
+        <item quantity="other">%1$d addons shown</item>
+    </plurals>
+    <plurals name="addons_batch_delete_title">
+        <item quantity="one">Delete %1$d Selected Addon?</item>
+        <item quantity="other">Delete %1$d Selected Addons?</item>
+    </plurals>
+    <plurals name="addons_batch_delete_body">
+        <item quantity="one">This will permanently delete %1$d pack from device storage and remove all references from your Minecraft worlds.</item>
+        <item quantity="other">This will permanently delete %1$d packs from device storage and remove all references from your Minecraft worlds.</item>
+    </plurals>
+
+    <!-- CurseForge Browse Screen -->
+    <string name="cf_title">CurseForge</string>
+    <string name="cf_subtitle">Browse &amp; Install Bedrock Content</string>
+    <string name="cf_search_hint">Search addons, maps, textures…</string>
+    <string name="cf_sort_popularity">Popularity</string>
+    <string name="cf_sort_downloads">Downloads</string>
+    <string name="cf_sort_updated">Recently Updated</string>
+    <string name="cf_sort_name">Name</string>
+    <string name="cf_sort_default">Sort</string>
+    <string name="cf_more_filters">More Filters</string>
+    <string name="cf_more_filters_count">More (%1$d)</string>
+    <string name="cf_filter_all">All</string>
+    <string name="cf_filter_addons">Addons</string>
+    <string name="cf_filter_worlds">Worlds</string>
+    <string name="cf_filter_textures">Textures</string>
+    <string name="cf_filter_skins">Skins</string>
+    <string name="cf_filter_scripts">Scripts</string>
+    <string name="cf_empty_title">No content found</string>
+    <string name="cf_empty_subtitle">Try adjusting your search terms or clearing your filters.</string>
+    <string name="cf_by_author">by %1$s</string>
+    <string name="cf_unknown_mod">Unknown Mod</string>
+    <string name="cf_unknown_author">Unknown</string>
+    <string name="cf_page_indicator">Page %1$d of %2$d</string>
+    <string name="cf_error_connect_title">Unable to connect</string>
+    <string name="cf_error_offline_title">No Internet Connection</string>
+    <string name="cf_error_offline_body">Check your Wi-Fi or mobile data connection and try again.</string>
+    <string name="cf_error_rate_limit_title">Too Many Requests (429)</string>
+    <string name="cf_error_rate_limit_body">CurseForge rate limit reached. Please wait about %1$ds before retrying.</string>
+    <string name="cf_error_auth_title">API Access Rejected</string>
+    <string name="cf_error_api_key_title">CurseForge API Key Required</string>
+    <string name="cf_error_api_key_body">Add your CurseForge API key to local.properties:\ncurseforge.api_key=YOUR_KEY</string>
+    <string name="cf_filter_sheet_title">Filter Content</string>
+    <string name="cf_filter_content_type">Content Type</string>
+    <string name="cf_filter_mc_version">Minecraft Version</string>
+    <string name="cf_filter_categories">Categories</string>
+    <string name="cf_show_all_versions">Show all versions (%1$d)</string>
+
+    <!-- CurseForge Detail Screen -->
+    <string name="cf_detail_title_fallback">Mod Details</string>
+    <string name="cf_detail_downloading">Downloading addon…</string>
+    <string name="cf_detail_extracting">Extracting &amp; installing…</string>
+    <string name="cf_detail_tab_overview">Overview</string>
+    <string name="cf_detail_tab_files">Files</string>
+    <string name="cf_detail_tab_files_count">Files (%1$d)</string>
+    <string name="cf_detail_tab_media">Media</string>
+    <string name="cf_detail_tab_media_count">Media (%1$d)</string>
+    <string name="cf_detail_metric_downloads">Downloads</string>
+    <string name="cf_detail_metric_likes">Likes</string>
+    <string name="cf_detail_metric_files">Files</string>
+    <string name="cf_detail_metric_updated">Updated</string>
+    <string name="cf_detail_no_description">No description provided for this addon</string>
+    <string name="cf_detail_no_files">No downloadable files found</string>
+    <string name="cf_detail_no_media">No screenshots or videos available</string>
+    <string name="cf_detail_screenshots">Screenshots</string>
+    <string name="cf_detail_video_previews">Video Previews</string>
+    <string name="cf_detail_watch_youtube">Watch on YouTube</string>
+    <string name="cf_detail_youtube_dialog_title">YouTube Video</string>
+    <string name="cf_detail_youtube_dialog_body">Open this showcase video in YouTube or your browser.</string>
+    <string name="cf_detail_third_party_title">Third-Party Download Disabled</string>
+    <string name="cf_detail_third_party_body">The mod author has disabled third-party app downloads for this file. You can open its CurseForge page in your browser to download it manually, then import it via Local Addons.</string>
+    <string name="cf_detail_file_sheet_title">Install Mod File</string>
+    <string name="cf_detail_file_size">Size: %1$s</string>
+    <string name="cf_detail_file_mc">Minecraft: %1$s</string>
+    <string name="cf_detail_file_deps">%1$d required dependencies</string>
+    <string name="cf_detail_load_error">Failed to load mod</string>
+    <string name="cf_detail_not_found">No content found for this mod</string>
+    <string name="cf_detail_install_success_prefix">Successfully installed</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_preview">Preview</string>
+    <string name="settings_example_addon">Example Addon</string>
+    <string name="settings_example_meta">[1, 0, 0] • 2.4 MB</string>
+    <string name="settings_chip_active">Active</string>
+    <string name="settings_chip_inactive">Inactive</string>
+    <string name="settings_section_theme">Theme &amp; Colors</string>
+    <string name="settings_theme_mode">Theme Mode</string>
+    <string name="settings_mode_auto">Auto</string>
+    <string name="settings_mode_light">Light</string>
+    <string name="settings_mode_dark">Dark</string>
+    <string name="settings_dynamic_color">Material You</string>
+    <string name="settings_dynamic_color_sub">Use wallpaper-based dynamic colors</string>
+    <string name="settings_accent_color">Accent Color</string>
+    <string name="settings_custom_color">Custom color</string>
+    <string name="settings_custom_label">Custom</string>
+    <string name="settings_section_amoled">AMOLED &amp; Contrast</string>
+    <string name="settings_amoled_title">Pure AMOLED Black</string>
+    <string name="settings_amoled_sub">True #000000 backgrounds with crisp outline borders (dark theme)</string>
+    <string name="settings_section_layout">Layout &amp; Shapes</string>
+    <string name="settings_corner_style">Corner Style</string>
+    <string name="settings_corner_round">Round</string>
+    <string name="settings_corner_soft">Soft</string>
+    <string name="settings_corner_sharp">Sharp</string>
+    <string name="settings_list_density">List Density</string>
+    <string name="settings_density_cozy">Cozy</string>
+    <string name="settings_density_dense">Dense</string>
+    <string name="settings_section_storage">Storage &amp; Behavior</string>
+    <string name="settings_base_dir">Base Mojang Directory</string>
+    <string name="settings_root_title">Root Access (libsu)</string>
+    <string name="settings_root_active">Root access active</string>
+    <string name="settings_root_missing">Root not detected</string>
+    <string name="settings_all_files_title">All Files Access</string>
+    <string name="settings_all_files_granted">Granted for shared storage paths</string>
+    <string name="settings_all_files_needed">Needed for /storage/emulated/0/… without root</string>
+    <string name="settings_section_about">About</string>
+    <string name="settings_about_version">v1.1.0 • Material Design 3</string>
+    <string name="settings_picker_title">Custom Accent Color</string>
+    <string name="settings_picker_hue">Hue</string>
+    <string name="settings_picker_saturation">Saturation</string>
+    <string name="settings_picker_brightness">Brightness</string>
+    <string name="settings_picker_hex">Hex Color</string>
 </resources>

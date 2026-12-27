@@ -3,6 +3,7 @@ package com.bedrock.addonsmanager.ui.viewmodel
 import android.app.Application
 import android.net.Uri
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bedrock.addonsmanager.data.model.*
@@ -12,6 +13,7 @@ import com.bedrock.addonsmanager.data.source.StorageAccessState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
+@Immutable
 data class UiState(
     val isRootGranted: Boolean = false,
     val storageAccess: StorageAccessState = StorageAccessState(),
@@ -33,11 +35,9 @@ data class UiState(
     val worldSortOrder: SortOrder = SortOrder.NEWEST_FIRST,
     val packTypeFilter: PackTypeFilter = PackTypeFilter.ALL
 ) {
-    val allPacks: List<ModPack>
-        get() = resourcePacks + behaviorPacks + skinPacks
-
-    val activeCountTotal: Int
-        get() = resourcePacks.count { it.isActive } + behaviorPacks.count { it.isActive }
+    // Precomputed on construction (zero list allocations on read inside Composables)
+    val totalPackCount: Int = resourcePacks.size + behaviorPacks.size + skinPacks.size
+    val activeCountTotal: Int = resourcePacks.count { it.isActive } + behaviorPacks.count { it.isActive }
 }
 
 @OptIn(FlowPreview::class)
@@ -133,17 +133,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshWorldsAndLocalPacks()
     }
 
-    fun refreshWorldsAndLocalPacks() {
-        refreshWorlds()
+    fun refreshWorldsAndLocalPacks(forceRefresh: Boolean = false) {
+        if (forceRefresh) {
+            repository.invalidateCache()
+        }
+        refreshWorlds(forceRefresh = forceRefresh)
         val world = _uiState.value.selectedWorld
         if (world != null) {
-            loadPacksForWorld(world)
+            loadPacksForWorld(world, forceRefresh = forceRefresh)
         } else {
-            loadAllLocalPacks()
+            loadAllLocalPacks(forceRefresh = forceRefresh)
         }
     }
 
-    fun refreshWorlds() {
+    fun refreshWorlds(forceRefresh: Boolean = false) {
         viewModelScope.launch(exceptionHandler) {
             _uiState.update { it.copy(isLoadingWorlds = true) }
             val accessState = repository.evaluateStorageAccess()
@@ -155,7 +158,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
 
-            val worldsResult = repository.loadWorlds()
+            val worldsResult = repository.loadWorlds(forceRefresh = forceRefresh)
             worldsResult.fold(
                 onSuccess = { worlds ->
                     _uiState.update { state ->
@@ -203,21 +206,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun refreshCurrentAddons() {
+    fun refreshCurrentAddons(forceRefresh: Boolean = false) {
         val world = _uiState.value.selectedWorld
         if (world != null) {
-            loadPacksForWorld(world)
+            loadPacksForWorld(world, forceRefresh = forceRefresh)
         } else {
-            loadAllLocalPacks()
+            loadAllLocalPacks(forceRefresh = forceRefresh)
         }
     }
 
-    fun loadAllLocalPacks() {
+    fun loadAllLocalPacks(forceRefresh: Boolean = false) {
         viewModelScope.launch(exceptionHandler) {
             _uiState.update { it.copy(isLoadingMods = true) }
             try {
                 val accessState = repository.evaluateStorageAccess()
-                val (resResult, behResult, skinResult) = repository.loadAllLocalPacks()
+                val (resResult, behResult, skinResult) = repository.loadAllLocalPacks(forceRefresh = forceRefresh)
                 _uiState.update {
                     it.copy(
                         isRootGranted = accessState.isRootGranted,
@@ -234,7 +237,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun loadPacksForWorld(world: MinecraftWorld) {
+    fun loadPacksForWorld(world: MinecraftWorld, forceRefresh: Boolean = false) {
         viewModelScope.launch(exceptionHandler) {
             _uiState.update { it.copy(isLoadingMods = true) }
             try {
@@ -250,7 +253,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val (resResult, behResult, skinResult) = repository.loadAllLocalPacks(
                     activeResourceUuids = activeResourceUuids,
-                    activeBehaviorUuids = activeBehaviorUuids
+                    activeBehaviorUuids = activeBehaviorUuids,
+                    forceRefresh = forceRefresh
                 )
 
                 val firstError = resResult.exceptionOrNull() ?: behResult.exceptionOrNull()
@@ -318,9 +322,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectedPacks(): List<ModPack> {
-        val keys = _uiState.value.selectedPackKeys
+        val state = _uiState.value
+        val keys = state.selectedPackKeys
         if (keys.isEmpty()) return emptyList()
-        return _uiState.value.allPacks.filter { keys.contains(it.uniqueKey) }
+        return buildList {
+            state.resourcePacks.forEach { if (keys.contains(it.uniqueKey)) add(it) }
+            state.behaviorPacks.forEach { if (keys.contains(it.uniqueKey)) add(it) }
+            state.skinPacks.forEach { if (keys.contains(it.uniqueKey)) add(it) }
+        }
     }
 
     fun togglePackActive(pack: ModPack) {
@@ -544,7 +553,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     userMessage = message
                 )
             }
-            refreshWorldsAndLocalPacks()
+            refreshWorldsAndLocalPacks(forceRefresh = true)
         }
     }
 
@@ -569,13 +578,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setCustomBasePath(newPath: String) {
         repository.storagePaths.basePath = newPath
         _uiState.update { it.copy(currentBasePath = repository.storagePaths.basePath) }
-        refreshWorldsAndLocalPacks()
+        refreshWorldsAndLocalPacks(forceRefresh = true)
     }
 
     fun resetBasePath() {
         repository.storagePaths.resetToDefault()
         _uiState.update { it.copy(currentBasePath = repository.storagePaths.basePath) }
-        refreshWorldsAndLocalPacks()
+        refreshWorldsAndLocalPacks(forceRefresh = true)
     }
 
     fun clearUserMessage() {

@@ -16,20 +16,39 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Cache
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.text.SimpleDateFormat
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
 import java.util.Locale
-import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+
+enum class CurseForgeErrorKind {
+    API_KEY_MISSING,
+    AUTH_REJECTED,
+    RATE_LIMITED,
+    NO_INTERNET,
+    GENERIC
+}
+
+class CurseForgeApiException(
+    val kind: CurseForgeErrorKind,
+    message: String,
+    val retryAfterSeconds: Int? = null,
+    cause: Throwable? = null
+) : IOException(message, cause)
 
 object CurseForgeClient {
     private const val BASE_URL = "https://api.curseforge.com"
@@ -40,11 +59,63 @@ object CurseForgeClient {
     const val SORT_NAME = "4"
     const val SORT_TOTAL_DOWNLOADS = "6"
 
-    private val client = OkHttpClient.Builder()
+    private const val HTTP_CACHE_SIZE_BYTES = 15L * 1024L * 1024L // 15 MB
+    private const val METADATA_MAX_AGE_SECONDS = 10 * 60 // 10 minutes
+    private const val DEFAULT_MAX_AGE_SECONDS = 2 * 60 // 2 minutes
+
+    private val cacheHeaderInterceptor = Interceptor { chain ->
+        val request = chain.request()
+        val response = chain.proceed(request)
+        if (request.method == "GET" && response.isSuccessful) {
+            val serverCacheControl = response.header("Cache-Control")
+            if (serverCacheControl.isNullOrBlank() ||
+                serverCacheControl.contains("no-store", ignoreCase = true) ||
+                serverCacheControl.contains("no-cache", ignoreCase = true)
+            ) {
+                val path = request.url.encodedPath
+                val maxAge = if (path.contains("/categories") || path.endsWith("/versions")) {
+                    METADATA_MAX_AGE_SECONDS
+                } else {
+                    DEFAULT_MAX_AGE_SECONDS
+                }
+                response.newBuilder()
+                    .removeHeader("Pragma")
+                    .header("Cache-Control", "public, max-age=$maxAge")
+                    .build()
+            } else {
+                response
+            }
+        } else {
+            response
+        }
+    }
+
+    @Volatile
+    private var client: OkHttpClient = buildClient(cache = null)
+
+    private fun buildClient(cache: Cache?): OkHttpClient = OkHttpClient.Builder()
+        .apply {
+            if (cache != null) {
+                cache(cache)
+                addNetworkInterceptor(cacheHeaderInterceptor)
+            }
+        }
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build()
+
+    /**
+     * Initializes the shared OkHttp disk cache (15 MB) using the application cache directory.
+     * Safe to call once from [android.app.Application.onCreate].
+     */
+    @Synchronized
+    fun initCache(cacheDir: File) {
+        if (client.cache != null) return
+        val httpCacheDir = File(cacheDir, "curseforge_http_cache")
+        val cache = runCatching { Cache(httpCacheDir, HTTP_CACHE_SIZE_BYTES) }.getOrNull()
+        client = buildClient(cache)
+    }
 
     private val gson = GsonBuilder().create()
 
@@ -53,38 +124,47 @@ object CurseForgeClient {
     fun isConfigured(): Boolean = apiKey.isNotBlank()
 
     private fun parseRetryAfter(headers: okhttp3.Headers): Int {
-        val retryAfter = headers["Retry-After"] ?: return 60
+        val retryAfter = headers["Retry-After"]?.trim() ?: return 60
+        retryAfter.toIntOrNull()?.let { seconds ->
+            return seconds.coerceAtLeast(1)
+        }
         return try {
-            retryAfter.toInt()
-        } catch (_: NumberFormatException) {
-            val format = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
-                timeZone = TimeZone.getTimeZone("GMT")
-            }
-            try {
-                val date = format.parse(retryAfter) ?: return 60
-                val diff = (date.time - System.currentTimeMillis()) / 1000
-                if (diff > 0) diff.toInt() else 60
-            } catch (_: java.text.ParseException) {
-                60
-            }
+            val targetInstant = ZonedDateTime.parse(retryAfter, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()
+            val diffSeconds = (targetInstant.toEpochMilli() - System.currentTimeMillis()) / 1000L
+            if (diffSeconds > 0) diffSeconds.toInt() else 60
+        } catch (_: DateTimeParseException) {
+            60
         }
     }
 
     private fun checkHttpError(response: Response): IOException? {
         val code = response.code
         if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
-            val reason = if (apiKey.isBlank())
-                "no CurseForge API key in this build (set curseforge.api_key in local.properties)"
-            else
-                "CurseForge rejected the API key or blocked third-party access"
-            return IOException("$reason (HTTP $code)")
+            return if (apiKey.isBlank()) {
+                CurseForgeApiException(
+                    kind = CurseForgeErrorKind.API_KEY_MISSING,
+                    message = "No CurseForge API key in this build (set curseforge.api_key in local.properties)"
+                )
+            } else {
+                CurseForgeApiException(
+                    kind = CurseForgeErrorKind.AUTH_REJECTED,
+                    message = "CurseForge rejected the API key or blocked third-party access (HTTP $code)"
+                )
+            }
         }
         if (code == 429) {
             val retryAfter = parseRetryAfter(response.headers)
-            return IOException("Rate limited — retry after ${retryAfter}s")
+            return CurseForgeApiException(
+                kind = CurseForgeErrorKind.RATE_LIMITED,
+                message = "Rate limited — retry after ${retryAfter}s",
+                retryAfterSeconds = retryAfter
+            )
         }
         if (!response.isSuccessful) {
-            return IOException("Unexpected HTTP $code")
+            return CurseForgeApiException(
+                kind = CurseForgeErrorKind.GENERIC,
+                message = "Unexpected HTTP $code"
+            )
         }
         return null
     }
@@ -98,7 +178,21 @@ object CurseForgeClient {
             call.enqueue(object : okhttp3.Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     if (continuation.isActive) {
-                        continuation.resumeWithException(e)
+                        val mapped = if (
+                            e is java.net.UnknownHostException ||
+                            e is java.net.ConnectException ||
+                            e is java.net.SocketTimeoutException ||
+                            e is java.net.NoRouteToHostException
+                        ) {
+                            CurseForgeApiException(
+                                kind = CurseForgeErrorKind.NO_INTERNET,
+                                message = e.localizedMessage ?: "No internet connection",
+                                cause = e
+                            )
+                        } else {
+                            e
+                        }
+                        continuation.resumeWithException(mapped)
                     }
                 }
 

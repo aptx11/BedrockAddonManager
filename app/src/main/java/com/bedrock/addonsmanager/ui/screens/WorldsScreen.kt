@@ -4,16 +4,13 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -25,22 +22,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.bedrock.addonsmanager.R
 import com.bedrock.addonsmanager.data.model.MinecraftWorld
 import com.bedrock.addonsmanager.data.model.SortOrder
+import com.bedrock.addonsmanager.data.source.StorageAccessState
+import com.bedrock.addonsmanager.ui.components.AppEmptyState
+import com.bedrock.addonsmanager.ui.components.AppLoadingOverlay
+import com.bedrock.addonsmanager.ui.components.AppSearchBar
+import com.bedrock.addonsmanager.ui.components.AppSortMenuButton
+import com.bedrock.addonsmanager.ui.components.RootStatusBadge
 import com.bedrock.addonsmanager.ui.components.ShimmerBox
+import com.bedrock.addonsmanager.ui.components.StatusBadge
 import com.bedrock.addonsmanager.ui.components.StorageAccessWarningBanner
 import com.bedrock.addonsmanager.ui.components.rememberShimmerBrush
 import com.bedrock.addonsmanager.ui.theme.*
 import com.bedrock.addonsmanager.ui.viewmodel.MainViewModel
-import com.bedrock.addonsmanager.ui.viewmodel.UiState
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
@@ -49,13 +54,19 @@ import java.util.*
 @Composable
 fun WorldsScreen(
     viewModel: MainViewModel,
-    uiState: UiState,
+    worldsCount: Int,
+    isLoadingWorlds: Boolean,
+    isImporting: Boolean,
+    isRootGranted: Boolean,
+    storageAccess: StorageAccessState,
+    currentBasePath: String,
+    worldSortOrder: SortOrder,
     onWorldSelected: (MinecraftWorld) -> Unit,
     onOpenSettings: () -> Unit,
     onCurseForgeClick: () -> Unit
 ) {
-    val filteredWorlds by viewModel.filteredWorlds.collectAsState()
-    val worldSearchQuery by viewModel.worldSearchQuery.collectAsState()
+    val filteredWorlds by viewModel.filteredWorlds.collectAsStateWithLifecycle()
+    val worldSearchQuery by viewModel.worldSearchQuery.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -79,115 +90,47 @@ fun WorldsScreen(
                     title = {
                         Column {
                             Text(
-                                text = "Minecraft Worlds",
+                                text = stringResource(R.string.worlds_title),
                                 style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${uiState.worlds.size} ${if (uiState.worlds.size == 1) "world" else "worlds"} detected",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = pluralStringResource(
+                                    R.plurals.worlds_detected_count,
+                                    worldsCount,
+                                    worldsCount
+                                ),
+                                style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     },
                     actions = {
-                        // Root / Storage status badge
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = if (uiState.isRootGranted) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                            } else {
-                                MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f)
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (uiState.isRootGranted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-                            ),
-                            modifier = Modifier.padding(end = 4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (uiState.isRootGranted) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.error
-                                        )
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = if (uiState.isRootGranted) "ROOT" else "NO ROOT",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (uiState.isRootGranted) {
-                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onErrorContainer
-                                    }
-                                )
-                            }
-                        }
+                        RootStatusBadge(
+                            isRootGranted = isRootGranted,
+                            modifier = Modifier.padding(end = AppSpacing.xs)
+                        )
 
-                        // Import .mcworld / .mcaddon / .mcpack
-                        IconButton(
-                            onClick = { importLauncher.launch(arrayOf("*/*")) }
-                        ) {
+                        IconButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) {
                             Icon(
                                 imageVector = Icons.Default.FileOpen,
-                                contentDescription = "Import Addon or World",
+                                contentDescription = stringResource(R.string.cd_import_addon_or_world),
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
 
-                        // Sort menu
-                        var sortExpanded by remember { mutableStateOf(false) }
-                        Box {
-                            IconButton(onClick = { sortExpanded = true }) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Sort,
-                                    contentDescription = "Sort Worlds",
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = sortExpanded,
-                                onDismissRequest = { sortExpanded = false },
-                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                shape = MaterialTheme.shapes.medium
-                            ) {
-                                SortOrder.entries.forEach { order ->
-                                    val label = if (order == SortOrder.ENABLED_FIRST) "Most Active Packs" else order.label
-                                    val selected = uiState.worldSortOrder == order
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = label,
-                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        },
-                                        trailingIcon = if (selected) {
-                                            {
-                                                Icon(
-                                                    imageVector = Icons.Default.Check,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        } else null,
-                                        onClick = {
-                                            viewModel.setWorldSortOrder(order)
-                                            sortExpanded = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
+                        val mostActiveLabel = stringResource(R.string.worlds_sort_most_active)
+                        AppSortMenuButton(
+                            options = SortOrder.entries,
+                            selectedOption = worldSortOrder,
+                            optionLabel = { order ->
+                                if (order == SortOrder.ENABLED_FIRST) mostActiveLabel else order.label
+                            },
+                            onOptionSelected = { viewModel.setWorldSortOrder(it) },
+                            contentDescription = stringResource(R.string.cd_sort_worlds)
+                        )
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surface,
@@ -195,88 +138,51 @@ fun WorldsScreen(
                     )
                 )
 
-                // World search bar
-                OutlinedTextField(
-                    value = worldSearchQuery,
-                    onValueChange = { viewModel.setWorldSearchQuery(it) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    placeholder = {
-                        Text(
-                            text = "Search worlds by name or folder...",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                    },
-                    trailingIcon = {
-                        if (worldSearchQuery.isNotEmpty()) {
-                            IconButton(onClick = { viewModel.setWorldSearchQuery("") }) {
-                                Icon(
-                                    imageVector = Icons.Default.Clear,
-                                    contentDescription = "Clear search",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.extraLarge,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
-                    )
+                AppSearchBar(
+                    query = worldSearchQuery,
+                    onQueryChange = { viewModel.setWorldSearchQuery(it) },
+                    placeholder = stringResource(R.string.worlds_search_hint),
+                    modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = 6.dp)
                 )
 
                 if (LocalIsAmoledBlack.current) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
                 }
             }
         },
         containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         PullToRefreshBox(
-            isRefreshing = uiState.isLoadingWorlds && uiState.worlds.isNotEmpty(),
-            onRefresh = { viewModel.refreshWorlds() },
+            isRefreshing = isLoadingWorlds && worldsCount > 0,
+            onRefresh = { viewModel.refreshWorlds(forceRefresh = true) },
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
-                if (uiState.storageAccess.statusReason != null && !uiState.isLoadingWorlds && uiState.worlds.isNotEmpty()) {
+                if (storageAccess.statusReason != null && !isLoadingWorlds && worldsCount > 0) {
                     StorageAccessWarningBanner(
-                        storageAccess = uiState.storageAccess,
-                        onRetry = { viewModel.refreshWorlds() },
+                        storageAccess = storageAccess,
+                        onRetry = { viewModel.refreshWorlds(forceRefresh = true) },
                         onOpenSettings = onOpenSettings,
                         context = context,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                        modifier = Modifier.padding(horizontal = AppSpacing.lg, vertical = AppSpacing.sm)
                     )
                 }
 
                 when {
-                    uiState.isLoadingWorlds && uiState.worlds.isEmpty() -> {
+                    isLoadingWorlds && worldsCount == 0 -> {
                         WorldsSkeleton()
                     }
 
                     filteredWorlds.isEmpty() -> {
                         EmptyWorldsView(
-                            isSearchEmpty = worldSearchQuery.isNotBlank() && uiState.worlds.isNotEmpty(),
-                            isRootGranted = uiState.isRootGranted,
-                            storageReason = uiState.storageAccess.statusReason,
-                            basePath = uiState.currentBasePath,
+                            isSearchEmpty = worldSearchQuery.isNotBlank() && worldsCount > 0,
+                            isRootGranted = isRootGranted,
+                            storageReason = storageAccess.statusReason,
+                            basePath = currentBasePath,
                             onClearSearch = { viewModel.setWorldSearchQuery("") },
-                            onRefresh = { viewModel.refreshWorlds() },
+                            onRefresh = { viewModel.refreshWorlds(forceRefresh = true) },
                             onImport = { importLauncher.launch(arrayOf("*/*")) },
                             onBrowseCurseForge = onCurseForgeClick,
                             onOpenSettings = onOpenSettings
@@ -285,14 +191,19 @@ fun WorldsScreen(
 
                     else -> {
                         val density = LocalListDensity.current
+                        val gridSpacing = if (density == ListDensity.COMPACT) AppSpacing.sm else AppSpacing.md
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = if (density == ListDensity.COMPACT) 280.dp else 320.dp),
-                            contentPadding = PaddingValues(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(if (density == ListDensity.COMPACT) 8.dp else 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(if (density == ListDensity.COMPACT) 8.dp else 12.dp),
+                            contentPadding = PaddingValues(AppSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(gridSpacing),
+                            horizontalArrangement = Arrangement.spacedBy(gridSpacing),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(filteredWorlds, key = { it.worldPath }, contentType = { null }) { world ->
+                            items(
+                                items = filteredWorlds,
+                                key = { it.worldPath },
+                                contentType = { "world_card" }
+                            ) { world ->
                                 WorldCard(
                                     world = world,
                                     onClick = { onWorldSelected(world) },
@@ -304,35 +215,8 @@ fun WorldsScreen(
                 }
             }
 
-            if (uiState.isImporting) {
-                Surface(
-                    color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                            shape = MaterialTheme.shapes.medium,
-                            border = amoledSurfaceBorder()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(20.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(16.dp))
-                                Text(
-                                    text = "Importing package...",
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        }
-                    }
-                }
+            if (isImporting) {
+                AppLoadingOverlay(message = stringResource(R.string.worlds_importing))
             }
         }
     }
@@ -344,14 +228,14 @@ private fun WorldsSkeleton() {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(AppSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(AppSpacing.md)
     ) {
         repeat(4) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = MaterialTheme.shapes.medium,
-                border = amoledSurfaceBorder(),
+                border = amoledSurfaceBorder(subtle = true),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(104.dp)
@@ -359,18 +243,18 @@ private fun WorldsSkeleton() {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(16.dp),
+                        .padding(AppSpacing.lg),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     ShimmerBox(
                         shape = MaterialTheme.shapes.small,
                         brush = brush,
-                        modifier = Modifier.size(72.dp)
+                        modifier = Modifier.size(AppDimens.worldIconCozy)
                     )
-                    Spacer(modifier = Modifier.width(16.dp))
+                    Spacer(modifier = Modifier.width(AppSpacing.lg))
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                     ) {
                         ShimmerBox(
                             shape = MaterialTheme.shapes.small,
@@ -386,7 +270,7 @@ private fun WorldsSkeleton() {
                                 .fillMaxWidth(0.45f)
                                 .height(12.dp)
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
                             ShimmerBox(
                                 shape = MaterialTheme.shapes.small,
                                 brush = brush,
@@ -421,73 +305,33 @@ fun EmptyWorldsView(
     onBrowseCurseForge: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    val isStorageError = !isSearchEmpty && !isRootGranted && storageReason != null
+    AppEmptyState(
+        icon = when {
+            isSearchEmpty -> Icons.Default.SearchOff
+            isStorageError -> Icons.Default.Shield
+            else -> Icons.Default.FolderOff
+        },
+        title = when {
+            isSearchEmpty -> stringResource(R.string.worlds_empty_search_title)
+            storageReason != null -> stringResource(R.string.worlds_empty_access_title)
+            else -> stringResource(R.string.worlds_empty_title)
+        },
+        subtitle = when {
+            isSearchEmpty -> stringResource(R.string.worlds_empty_search_subtitle)
+            storageReason != null -> storageReason
+            else -> stringResource(R.string.worlds_empty_subtitle, basePath)
+        },
+        isErrorTone = isStorageError
     ) {
-        Surface(
-            shape = CircleShape,
-            color = if (!isSearchEmpty && !isRootGranted && storageReason != null) {
-                MaterialTheme.colorScheme.errorContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-            modifier = Modifier.size(80.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = when {
-                        isSearchEmpty -> Icons.Default.SearchOff
-                        !isRootGranted && storageReason != null -> Icons.Default.Shield
-                        else -> Icons.Default.FolderOff
-                    },
-                    contentDescription = null,
-                    tint = if (!isSearchEmpty && !isRootGranted && storageReason != null) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
-                    modifier = Modifier.size(40.dp)
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(18.dp))
-
-        Text(
-            text = when {
-                isSearchEmpty -> "No Matching Worlds"
-                storageReason != null -> "Storage Access Needed"
-                else -> "No Minecraft Worlds Found"
-            },
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Text(
-            text = when {
-                isSearchEmpty -> "Try a different world name or clear the search filter."
-                storageReason != null -> storageReason
-                else -> "Checked: $basePath/minecraftWorlds/\nImport a .mcworld archive or launch Minecraft Bedrock to create a world."
-            },
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(modifier = Modifier.height(24.dp))
-
         if (isSearchEmpty) {
-            FilledTonalButton(onClick = onClearSearch) {
-                Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(18.dp))
+            FilledTonalButton(
+                onClick = onClearSearch,
+                modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
+            ) {
+                Icon(Icons.Default.Clear, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm + 2.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Clear Search")
+                Text(stringResource(R.string.action_clear_search))
             }
         } else {
             Column(
@@ -497,40 +341,44 @@ fun EmptyWorldsView(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Button(
                         onClick = onImport,
-                        shape = MaterialTheme.shapes.small
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                     ) {
-                        Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.FileOpen, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm + 2.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Import Addon", fontWeight = FontWeight.Bold)
+                        Text(stringResource(R.string.action_import_addon), fontWeight = FontWeight.Bold)
                     }
 
                     FilledTonalButton(
                         onClick = onBrowseCurseForge,
-                        shape = MaterialTheme.shapes.small
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                     ) {
-                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm + 2.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("CurseForge", fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.nav_curseforge), fontWeight = FontWeight.SemiBold)
                     }
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
                         onClick = onRefresh,
-                        shape = MaterialTheme.shapes.small
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm + 2.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Retry")
+                        Text(stringResource(R.string.action_retry))
                     }
 
                     OutlinedButton(
                         onClick = onOpenSettings,
-                        shape = MaterialTheme.shapes.small
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                     ) {
-                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm + 2.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Paths / Settings")
+                        Text(stringResource(R.string.action_paths_settings))
                     }
                 }
             }
@@ -546,12 +394,14 @@ fun WorldCard(
 ) {
     val density = LocalListDensity.current
     val isCompact = density == ListDensity.COMPACT
-    val amoledBorder = amoledSurfaceBorder()
+    val amoledBorder = amoledSurfaceBorder(subtle = true)
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
 
     ElevatedCard(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = scheme.surfaceContainerLow
         ),
         elevation = CardDefaults.elevatedCardElevation(
             defaultElevation = if (LocalIsAmoledBlack.current) 0.dp else 1.dp,
@@ -559,13 +409,7 @@ fun WorldCard(
         ),
         modifier = modifier
             .fillMaxWidth()
-            .then(
-                if (amoledBorder != null) {
-                    Modifier.clip(MaterialTheme.shapes.medium)
-                } else {
-                    Modifier.clip(MaterialTheme.shapes.medium)
-                }
-            )
+            .clip(MaterialTheme.shapes.medium)
             .clickable(onClick = onClick)
             .animateContentSize()
     ) {
@@ -577,22 +421,23 @@ fun WorldCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(if (isCompact) 10.dp else 16.dp),
+                    .padding(if (isCompact) 10.dp else AppSpacing.lg),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val iconSize = if (isCompact) 48.dp else 72.dp
+                val iconSize = if (isCompact) AppDimens.worldIconCompact else AppDimens.worldIconCozy
+                val iconPx = if (isCompact) 144 else 204
                 Box(
                     modifier = Modifier
                         .size(iconSize)
                         .clip(MaterialTheme.shapes.small)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                        .background(scheme.surfaceContainerHighest),
                     contentAlignment = Alignment.Center
                 ) {
                     if (world.iconLocalPath != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
+                            model = ImageRequest.Builder(context)
                                 .data(File(world.iconLocalPath))
-                                .size(128, 128)
+                                .size(iconPx, iconPx)
                                 .crossfade(true)
                                 .build(),
                             contentDescription = world.name,
@@ -603,13 +448,13 @@ fun WorldCard(
                         Icon(
                             imageVector = Icons.Default.Public,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(if (isCompact) 26.dp else 36.dp)
+                            tint = scheme.primary,
+                            modifier = Modifier.size(if (isCompact) 24.dp else 32.dp)
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(if (isCompact) 10.dp else 16.dp))
+                Spacer(modifier = Modifier.width(if (isCompact) 10.dp else AppSpacing.lg))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
@@ -619,59 +464,50 @@ fun WorldCard(
                         Text(
                             text = world.name,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = scheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        Surface(
-                            shape = MaterialTheme.shapes.extraSmall,
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = "World",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
+                        StatusBadge(
+                            text = stringResource(R.string.worlds_badge_world),
+                            containerColor = scheme.secondaryContainer.copy(alpha = 0.72f),
+                            contentColor = scheme.onSecondaryContainer
+                        )
                     }
 
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(AppSpacing.xxs))
 
                     Text(
                         text = world.folderName,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    Spacer(modifier = Modifier.height(if (isCompact) 4.dp else 8.dp))
+                    Spacer(modifier = Modifier.height(if (isCompact) AppSpacing.xs else AppSpacing.sm))
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         PackCountBadge(
-                            label = "RP",
+                            label = stringResource(R.string.worlds_badge_rp),
                             count = world.activeResourcePacks.size,
-                            color = MaterialTheme.colorScheme.primary
+                            color = scheme.primary
                         )
                         PackCountBadge(
-                            label = "BP",
+                            label = stringResource(R.string.worlds_badge_bp),
                             count = world.activeBehaviorPacks.size,
-                            color = MaterialTheme.colorScheme.tertiary
+                            color = scheme.tertiary
                         )
                         if (world.fileSize > 0) {
                             Text(
                                 text = world.formattedFileSize,
-                                fontSize = 11.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                fontWeight = FontWeight.Medium,
+                                color = scheme.onSurfaceVariant
                             )
                         }
                     }
@@ -682,18 +518,20 @@ fun WorldCard(
                             SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(Date(world.lastModified))
                         }
                         Text(
-                            text = "Modified: $dateStr",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            text = stringResource(R.string.worlds_modified, dateStr),
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
                 Icon(
                     imageVector = Icons.Default.ChevronRight,
-                    contentDescription = "Open World",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp)
+                    contentDescription = stringResource(R.string.cd_open_world),
+                    tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = AppSpacing.xs)
                 )
             }
         }
@@ -706,27 +544,11 @@ fun PackCountBadge(
     count: Int,
     color: Color
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.small,
-        color = color.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.35f))
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-        ) {
-            Text(
-                text = "$label: ",
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = color
-            )
-            Text(
-                text = count.toString(),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-    }
+    StatusBadge(
+        text = "$label $count",
+        containerColor = color.copy(alpha = 0.12f),
+        contentColor = color,
+        borderColor = color.copy(alpha = 0.28f),
+        useTabularNumerals = true
+    )
 }

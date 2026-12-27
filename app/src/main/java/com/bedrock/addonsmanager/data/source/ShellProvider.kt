@@ -224,20 +224,31 @@ object ShellProvider {
 
     /**
      * Safely copy an image from a root-restricted directory into the app's cache
-     * using SuFile for better performance.
+     * using SuFile for better performance. Skips copying when [targetCacheFile]
+     * is already non-empty and at least as fresh as [sourceLastModified].
      */
     suspend fun copyImageToCache(
         sourcePath: String,
-        targetCacheFile: File
+        targetCacheFile: File,
+        sourceLastModified: Long = 0L
     ): Boolean = withContext(Dispatchers.IO) {
         try {
-            if (targetCacheFile.exists() && targetCacheFile.length() > 0) {
+            if (targetCacheFile.exists() && targetCacheFile.length() > 0 &&
+                (sourceLastModified <= 0L || targetCacheFile.lastModified() >= sourceLastModified)
+            ) {
                 return@withContext true
             }
             targetCacheFile.parentFile?.mkdirs()
 
             val regularSource = File(sourcePath)
             if (regularSource.isFile && regularSource.canRead()) {
+                val srcLen = regularSource.length()
+                val srcMod = regularSource.lastModified()
+                if (targetCacheFile.exists() && targetCacheFile.length() == srcLen &&
+                    targetCacheFile.lastModified() >= srcMod
+                ) {
+                    return@withContext true
+                }
                 regularSource.inputStream().use { input ->
                     targetCacheFile.outputStream().use { output ->
                         input.copyTo(output)
@@ -250,6 +261,13 @@ object ShellProvider {
             val sourceFile = SuFile(sourcePath)
             if (!sourceFile.exists() || !sourceFile.isFile) {
                 return@withContext false
+            }
+            val srcLen = sourceFile.length()
+            val srcMod = sourceFile.lastModified()
+            if (targetCacheFile.exists() && targetCacheFile.length() == srcLen &&
+                targetCacheFile.lastModified() >= srcMod
+            ) {
+                return@withContext true
             }
 
             SuFileInputStream.open(sourceFile).use { input ->

@@ -1,7 +1,9 @@
 package com.bedrock.addonsmanager.core.curseforge.model
 
+import androidx.compose.runtime.Stable
 import com.google.gson.annotations.SerializedName
 
+@Stable
 data class ContentScreenshot(
     @SerializedName("id") val id: Int,
     @SerializedName("title") val title: String?,

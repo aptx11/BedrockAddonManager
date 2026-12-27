@@ -39,21 +39,26 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.bedrock.addonsmanager.R
 import com.bedrock.addonsmanager.core.curseforge.model.Content
 import com.bedrock.addonsmanager.core.curseforge.model.ContentFile
 import com.bedrock.addonsmanager.core.curseforge.model.ContentScreenshot
+import com.bedrock.addonsmanager.ui.components.AppErrorState
 import com.bedrock.addonsmanager.ui.components.ShimmerBox
 import com.bedrock.addonsmanager.ui.components.rememberShimmerBrush
+import com.bedrock.addonsmanager.ui.theme.AppDimens
+import com.bedrock.addonsmanager.ui.theme.AppSpacing
 import com.bedrock.addonsmanager.ui.theme.LocalIsAmoledBlack
 import com.bedrock.addonsmanager.ui.theme.amoledSurfaceBorder
+import com.bedrock.addonsmanager.ui.theme.tabular
 import com.bedrock.addonsmanager.ui.viewmodel.CurseForgeDetailViewModel
 import java.util.Locale
 
@@ -65,7 +70,7 @@ fun CurseForgeDetailScreen(
     onBack: () -> Unit,
     onInstallComplete: () -> Unit
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val hapticFeedback = LocalHapticFeedback.current
@@ -75,12 +80,13 @@ fun CurseForgeDetailScreen(
     var selectedVideoId by remember { mutableStateOf<String?>(null) }
     var showVideoDialog by remember { mutableStateOf(false) }
     var isHeroExpanded by remember { mutableStateOf(true) }
+    val installSuccessPrefix = stringResource(R.string.cf_detail_install_success_prefix)
 
     LaunchedEffect(uiState.installResult) {
         val result = uiState.installResult ?: return@LaunchedEffect
         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
         val message = buildString {
-            append("Successfully installed")
+            append(installSuccessPrefix)
             if (result.resourcePacks > 0) append(" ${result.resourcePacks} RP")
             if (result.behaviorPacks > 0) append(" ${result.behaviorPacks} BP")
             if (result.skinPacks > 0) append(" ${result.skinPacks} SP")
@@ -138,16 +144,15 @@ fun CurseForgeDetailScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.action_back),
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 },
                 title = {
                     Text(
-                        text = content?.name ?: "Mod Details",
+                        text = content?.name ?: stringResource(R.string.cf_detail_title_fallback),
                         style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -158,7 +163,7 @@ fun CurseForgeDetailScreen(
                         IconButton(onClick = { openInBrowser(url, context) }) {
                             Icon(
                                 imageVector = Icons.Default.OpenInBrowser,
-                                contentDescription = "Open in browser",
+                                contentDescription = stringResource(R.string.cd_open_in_browser),
                                 tint = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -189,8 +194,8 @@ fun CurseForgeDetailScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -198,36 +203,39 @@ fun CurseForgeDetailScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (uiState.downloadProgress >= 75) "Extracting & installing..." else "Downloading addon...",
+                                text = stringResource(
+                                    if (uiState.downloadProgress >= 75) R.string.cf_detail_extracting
+                                    else R.string.cf_detail_downloading
+                                ),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                             ) {
                                 Text(
                                     text = "${uiState.downloadProgress}%",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.tabular(),
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 TextButton(
                                     onClick = { viewModel.cancelDownload() },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    contentPadding = PaddingValues(horizontal = AppSpacing.sm, vertical = 0.dp)
                                 ) {
                                     Text(
-                                        text = "Cancel",
+                                        text = stringResource(R.string.action_cancel),
                                         color = MaterialTheme.colorScheme.error,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
                         }
                         LinearProgressIndicator(
-                            progress = uiState.downloadProgress / 100f,
+                            progress = { (uiState.downloadProgress / 100f).coerceIn(0f, 1f) },
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             modifier = Modifier
@@ -245,8 +253,10 @@ fun CurseForgeDetailScreen(
                 DetailSkeleton(modifier = Modifier.padding(innerPadding))
             }
             content == null && uiState.error != null -> {
-                DetailErrorView(
-                    error = uiState.error ?: "Failed to load content",
+                AppErrorState(
+                    icon = Icons.Default.CloudOff,
+                    title = stringResource(R.string.cf_detail_load_error),
+                    message = uiState.error ?: stringResource(R.string.cf_detail_load_error),
                     onRetry = { viewModel.retry() },
                     modifier = Modifier.padding(innerPadding)
                 )
@@ -277,15 +287,23 @@ fun CurseForgeDetailScreen(
                     SingleChoiceSegmentedButtonRow(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.sm)
                     ) {
+                        val mediaCount = screenshots.size + videoIds.size
                         val tabs = listOf(
-                            Triple(0, "Overview", Icons.Default.Description),
-                            Triple(1, if (files.isNotEmpty()) "Files (${files.size})" else "Files", Icons.Default.FolderZip),
-                            Triple(2, run {
-                                val mediaCount = screenshots.size + videoIds.size
-                                if (mediaCount > 0) "Media ($mediaCount)" else "Media"
-                            }, Icons.Default.PhotoLibrary)
+                            Triple(0, stringResource(R.string.cf_detail_tab_overview), Icons.Default.Description),
+                            Triple(
+                                1,
+                                if (files.isNotEmpty()) stringResource(R.string.cf_detail_tab_files_count, files.size)
+                                else stringResource(R.string.cf_detail_tab_files),
+                                Icons.Default.FolderZip
+                            ),
+                            Triple(
+                                2,
+                                if (mediaCount > 0) stringResource(R.string.cf_detail_tab_media_count, mediaCount)
+                                else stringResource(R.string.cf_detail_tab_media),
+                                Icons.Default.PhotoLibrary
+                            )
                         )
                         tabs.forEachIndexed { index, (tabIndex, label, icon) ->
                             SegmentedButton(
@@ -294,11 +312,16 @@ fun CurseForgeDetailScreen(
                                 shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
                                 icon = {
                                     SegmentedButtonDefaults.Icon(active = selectedTab == tabIndex) {
-                                        Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(icon, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm))
                                     }
                                 },
                                 label = {
-                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp)
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium.tabular(),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             )
                         }
@@ -327,8 +350,10 @@ fun CurseForgeDetailScreen(
                 }
             }
             else -> {
-                DetailErrorView(
-                    error = "No content found for this mod",
+                AppErrorState(
+                    icon = Icons.Default.CloudOff,
+                    title = stringResource(R.string.cf_detail_load_error),
+                    message = stringResource(R.string.cf_detail_not_found),
                     onRetry = { viewModel.retry() },
                     modifier = Modifier.padding(innerPadding)
                 )
@@ -350,7 +375,7 @@ fun CurseForgeDetailScreen(
             },
             title = {
                 Text(
-                    "Third-Party Download Disabled",
+                    stringResource(R.string.cf_detail_third_party_title),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -358,7 +383,7 @@ fun CurseForgeDetailScreen(
             },
             text = {
                 Text(
-                    text = "The mod author has disabled third-party app downloads for this file. You can open its CurseForge page in your browser to download it manually, then import it via Local Addons.",
+                    text = stringResource(R.string.cf_detail_third_party_body),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -371,14 +396,14 @@ fun CurseForgeDetailScreen(
                     },
                     shape = MaterialTheme.shapes.small
                 ) {
-                    Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Open in Browser", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_open_in_browser), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDownloadDisabledDialog = false }) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
             containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -445,6 +470,7 @@ fun ModHeroCard(
                         AsyncImage(
                             model = ImageRequest.Builder(LocalContext.current)
                                 .data(content.logo.thumbnailUrl)
+                                .size(204, 204)
                                 .crossfade(true)
                                 .build(),
                             contentDescription = content.name,
@@ -465,10 +491,10 @@ fun ModHeroCard(
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.xxs)
                 ) {
                     Text(
-                        text = content.name ?: "Unknown Mod",
+                        text = content.name ?: stringResource(R.string.cf_unknown_mod),
                         style = if (isExpanded) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -476,10 +502,10 @@ fun ModHeroCard(
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    val author = content.authorsSafe.firstOrNull()?.name ?: "Unknown"
+                    val author = content.authorsSafe.firstOrNull()?.name ?: stringResource(R.string.cf_unknown_author)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Person,
@@ -500,7 +526,9 @@ fun ModHeroCard(
                 IconButton(onClick = onToggleExpand) {
                     Icon(
                         imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                        contentDescription = if (isExpanded) "Collapse Header" else "Expand Header",
+                        contentDescription = stringResource(
+                            if (isExpanded) R.string.cd_collapse_header else R.string.cd_expand_header
+                        ),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -512,7 +540,11 @@ fun ModHeroCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(content.categoriesSafe.take(4), key = { it.id }, contentType = { null }) { cat ->
+                        items(
+                            items = content.categoriesSafe.take(4),
+                            key = { it.id },
+                            contentType = { "category_badge" }
+                        ) { cat ->
                             cat.name?.let { name ->
                                 Surface(
                                     shape = MaterialTheme.shapes.extraSmall,
@@ -520,8 +552,7 @@ fun ModHeroCard(
                                 ) {
                                     Text(
                                         text = name,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
@@ -538,32 +569,31 @@ fun ModHeroCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 17.sp
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                 ) {
                     MetricTile(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Default.Download,
-                        label = "Downloads",
+                        label = stringResource(R.string.cf_detail_metric_downloads),
                         value = formatCount(content.downloadCount)
                     )
                     MetricTile(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Default.ThumbUp,
-                        label = "Likes",
+                        label = stringResource(R.string.cf_detail_metric_likes),
                         value = formatCount(content.thumbsUpCount)
                     )
                     MetricTile(
                         modifier = Modifier.weight(1f),
                         icon = Icons.Default.FolderZip,
-                        label = "Files",
+                        label = stringResource(R.string.cf_detail_metric_files),
                         value = files.size.toString()
                     )
                     content.dateModified?.let { date ->
@@ -573,7 +603,7 @@ fun ModHeroCard(
                         MetricTile(
                             modifier = Modifier.weight(1f),
                             icon = Icons.Default.Schedule,
-                            label = "Updated",
+                            label = stringResource(R.string.cf_detail_metric_updated),
                             value = shortDate
                         )
                     }
@@ -595,16 +625,16 @@ fun ModHeroCard(
                     ),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .heightIn(min = AppDimens.minTouchTarget)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Download,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(AppDimens.iconSm + 2.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (installInProgress) "Installing..." else "Install Latest",
+                        text = stringResource(if (installInProgress) R.string.action_installing else R.string.action_install_latest),
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold
                     )
@@ -619,11 +649,11 @@ fun ModHeroCard(
                     border = ButtonDefaults.outlinedButtonBorder(enabled = true).copy(
                         brush = SolidColor(MaterialTheme.colorScheme.outlineVariant)
                     ),
-                    modifier = Modifier.height(44.dp)
+                    modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                 ) {
                     Text(
-                        text = "Files (${files.size})",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = stringResource(R.string.cf_detail_tab_files_count, files.size),
+                        style = MaterialTheme.typography.labelLarge.tabular(),
                         fontWeight = FontWeight.SemiBold
                     )
                 }
@@ -642,11 +672,11 @@ fun MetricTile(
     Surface(
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = amoledSurfaceBorder(),
+        border = amoledSurfaceBorder(subtle = true),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+            modifier = Modifier.padding(vertical = AppSpacing.sm, horizontal = AppSpacing.xs),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -656,18 +686,19 @@ fun MetricTile(
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(15.dp)
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.xxs))
             Text(
                 text = value,
+                style = MaterialTheme.typography.labelSmall.tabular(),
                 fontWeight = FontWeight.Bold,
-                fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = label,
-                fontSize = 10.sp,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Normal,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -710,7 +741,7 @@ fun DescriptionTab(html: String?) {
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    "No description provided for this addon",
+                    stringResource(R.string.cf_detail_no_description),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -793,7 +824,7 @@ fun FilesTab(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "No downloadable files found",
+                    text = stringResource(R.string.cf_detail_no_files),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -802,10 +833,14 @@ fun FilesTab(
     } else {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            contentPadding = PaddingValues(horizontal = AppSpacing.lg, vertical = AppSpacing.md),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(files, key = { it.id }, contentType = { null }) { file ->
+            items(
+                items = files,
+                key = { it.id },
+                contentType = { "cf_file_item" }
+            ) { file ->
                 FileItemCard(
                     file = file,
                     isDownloading = downloadingFileId == file.id,
@@ -882,7 +917,7 @@ fun FileItemCard(
                             if (file.fileSize > 0) {
                                 Text(
                                     text = file.formattedFileSize,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
@@ -893,7 +928,7 @@ fun FileItemCard(
                                 }
                                 Text(
                                     text = shortDate,
-                                    style = MaterialTheme.typography.bodySmall,
+                                    style = MaterialTheme.typography.bodySmall.tabular(),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
                                 )
                             }
@@ -901,7 +936,7 @@ fun FileItemCard(
 
                         if (file.gameVersionsSafe.isNotEmpty()) {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 file.gameVersionsSafe.take(3).forEach { ver ->
@@ -911,7 +946,8 @@ fun FileItemCard(
                                     ) {
                                         Text(
                                             text = ver,
-                                            fontSize = 10.sp,
+                                            style = MaterialTheme.typography.labelSmall.tabular(),
+                                            fontWeight = FontWeight.Normal,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                         )
@@ -920,7 +956,7 @@ fun FileItemCard(
                                 if (file.gameVersionsSafe.size > 3) {
                                     Text(
                                         text = "+${file.gameVersionsSafe.size - 3}",
-                                        fontSize = 10.sp,
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -932,7 +968,7 @@ fun FileItemCard(
                     when {
                         isDownloading -> {
                             CircularProgressIndicator(
-                                progress = downloadProgress / 100f,
+                                progress = { (downloadProgress / 100f).coerceIn(0f, 1f) },
                                 color = MaterialTheme.colorScheme.primary,
                                 strokeWidth = 3.dp,
                                 modifier = Modifier.size(32.dp)
@@ -947,9 +983,9 @@ fun FileItemCard(
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.DownloadForOffline,
-                                    contentDescription = "Try Install",
+                                    contentDescription = stringResource(R.string.cd_try_install),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(AppDimens.iconSm + 2.dp)
                                 )
                             }
                         }
@@ -966,10 +1002,14 @@ fun FileItemCard(
                                 Icon(
                                     imageVector = Icons.Default.Download,
                                     contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(AppDimens.iconSm)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Install", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Spacer(modifier = Modifier.width(AppSpacing.xs))
+                                Text(
+                                    text = stringResource(R.string.action_install),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -1007,31 +1047,35 @@ fun GalleryTab(
                     modifier = Modifier.size(36.dp)
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                Text("No screenshots or videos available", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.cf_detail_no_media), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     } else {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = AppSpacing.lg, vertical = AppSpacing.md),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.lg)
         ) {
             if (screenshots.isNotEmpty()) {
-                item(key = "screenshots_header") {
+                item(key = "screenshots_header", contentType = "gallery_header") {
                     Text(
-                        text = "Screenshots",
+                        text = stringResource(R.string.cf_detail_screenshots),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
-                item(key = "screenshots_row") {
+                item(key = "screenshots_row", contentType = "gallery_row") {
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                        contentPadding = PaddingValues(horizontal = AppSpacing.xxs)
                     ) {
-                        items(screenshots, key = { it.id }, contentType = { null }) { screenshot ->
+                        items(
+                            items = screenshots,
+                            key = { it.id },
+                            contentType = { "screenshot_item" }
+                        ) { screenshot ->
                             ScreenshotItem(
                                 imageUrl = screenshot.fullUrl() ?: screenshot.thumbnailUrl ?: "",
                                 title = screenshot.title
@@ -1042,21 +1086,25 @@ fun GalleryTab(
             }
 
             if (videoIds.isNotEmpty()) {
-                item(key = "videos_header") {
+                item(key = "videos_header", contentType = "gallery_header") {
                     Text(
-                        text = "Video Previews",
+                        text = stringResource(R.string.cf_detail_video_previews),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
 
-                item(key = "videos_row") {
+                item(key = "videos_row", contentType = "gallery_row") {
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                        contentPadding = PaddingValues(horizontal = AppSpacing.xxs)
                     ) {
-                        items(videoIds, key = { it }, contentType = { null }) { videoId ->
+                        items(
+                            items = videoIds,
+                            key = { it },
+                            contentType = { "video_item" }
+                        ) { videoId ->
                             VideoThumbnail(videoId = videoId, onClick = { onVideoClick(videoId) })
                         }
                     }
@@ -1071,7 +1119,7 @@ fun ScreenshotItem(imageUrl: String, title: String?) {
     Card(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = amoledSurfaceBorder(),
+        border = amoledSurfaceBorder(subtle = true),
         modifier = Modifier
             .width(280.dp)
             .height(170.dp)
@@ -1081,9 +1129,10 @@ fun ScreenshotItem(imageUrl: String, title: String?) {
                 AsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
                         .data(imageUrl)
+                        .size(560, 340)
                         .crossfade(true)
                         .build(),
-                    contentDescription = title ?: "Screenshot",
+                    contentDescription = title ?: stringResource(R.string.cd_screenshot),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1095,14 +1144,14 @@ fun ScreenshotItem(imageUrl: String, title: String?) {
                     shape = MaterialTheme.shapes.extraSmall,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(8.dp)
+                        .padding(AppSpacing.sm)
                 ) {
                     Text(
                         text = title,
                         color = Color.White,
-                        fontSize = 11.sp,
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = AppSpacing.sm, vertical = AppSpacing.xs),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1117,7 +1166,7 @@ fun VideoThumbnail(videoId: String, onClick: () -> Unit) {
     Card(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        border = amoledSurfaceBorder(),
+        border = amoledSurfaceBorder(subtle = true),
         modifier = Modifier
             .width(280.dp)
             .height(170.dp)
@@ -1128,9 +1177,10 @@ fun VideoThumbnail(videoId: String, onClick: () -> Unit) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
                     .data("https://img.youtube.com/vi/$videoId/hqdefault.jpg")
+                    .size(560, 340)
                     .crossfade(true)
                     .build(),
-                contentDescription = "YouTube Video preview",
+                contentDescription = stringResource(R.string.cd_youtube_preview),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -1143,7 +1193,7 @@ fun VideoThumbnail(videoId: String, onClick: () -> Unit) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Default.PlayArrow,
-                        contentDescription = "Play video",
+                        contentDescription = stringResource(R.string.cd_play_video),
                         tint = Color.White,
                         modifier = Modifier.size(32.dp)
                     )
@@ -1155,14 +1205,13 @@ fun VideoThumbnail(videoId: String, onClick: () -> Unit) {
                 shape = MaterialTheme.shapes.extraSmall,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(8.dp)
+                    .padding(AppSpacing.sm)
             ) {
                 Text(
-                    text = "Watch on YouTube",
+                    text = stringResource(R.string.cf_detail_watch_youtube),
                     color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(horizontal = AppSpacing.sm, vertical = 3.dp)
                 )
             }
         }
@@ -1184,7 +1233,7 @@ fun YouTubeVideoDialog(videoId: String, onDismiss: () -> Unit) {
         },
         title = {
             Text(
-                "YouTube Video",
+                stringResource(R.string.cf_detail_youtube_dialog_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -1192,7 +1241,7 @@ fun YouTubeVideoDialog(videoId: String, onDismiss: () -> Unit) {
         },
         text = {
             Text(
-                "Open this showcase video in YouTube or your browser.",
+                stringResource(R.string.cf_detail_youtube_dialog_body),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1205,12 +1254,12 @@ fun YouTubeVideoDialog(videoId: String, onDismiss: () -> Unit) {
                 },
                 shape = MaterialTheme.shapes.small
             ) {
-                Text("Open in YouTube", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.action_open_in_youtube), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(stringResource(R.string.action_cancel), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -1236,13 +1285,14 @@ fun FilePickerBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = AppSpacing.xl)
+                .padding(bottom = AppSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.lg)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
             ) {
                 Surface(
                     shape = MaterialTheme.shapes.small,
@@ -1254,13 +1304,13 @@ fun FilePickerBottomSheet(
                             imageVector = Icons.Default.Download,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(AppDimens.iconLg)
                         )
                     }
                 }
                 Column {
                     Text(
-                        "Install Mod File",
+                        stringResource(R.string.cf_detail_file_sheet_title),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -1278,31 +1328,43 @@ fun FilePickerBottomSheet(
             Surface(
                 shape = MaterialTheme.shapes.medium,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = amoledSurfaceBorder(),
+                border = amoledSurfaceBorder(subtle = true),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                 ) {
                     if (file.fileSize > 0) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(imageVector = Icons.Default.DataObject, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                            Text("Size: ${file.formattedFileSize}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                        Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(imageVector = Icons.Default.DataObject, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(AppDimens.iconSm))
+                            Text(
+                                text = stringResource(R.string.cf_detail_file_size, file.formattedFileSize),
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
 
                     if (file.gameVersionsSafe.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(imageVector = Icons.Default.VideogameAsset, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                            Text("Minecraft: ${file.gameVersionsSafe.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                        Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(imageVector = Icons.Default.VideogameAsset, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(AppDimens.iconSm))
+                            Text(
+                                text = stringResource(R.string.cf_detail_file_mc, file.gameVersionsSafe.joinToString(", ")),
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
 
                     if (file.dependenciesSafe.isNotEmpty()) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(imageVector = Icons.Default.Link, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(16.dp))
-                            Text("${file.dependenciesSafe.size} required dependencies", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface)
+                        Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(imageVector = Icons.Default.Link, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(AppDimens.iconSm))
+                            Text(
+                                text = stringResource(R.string.cf_detail_file_deps, file.dependenciesSafe.size),
+                                style = MaterialTheme.typography.bodySmall.tabular(),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
                         }
                     }
                 }
@@ -1310,14 +1372,16 @@ fun FilePickerBottomSheet(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.md)
             ) {
                 OutlinedButton(
                     onClick = onDismiss,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = AppDimens.minTouchTarget),
                     shape = MaterialTheme.shapes.small
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.action_cancel))
                 }
 
                 Button(
@@ -1325,10 +1389,12 @@ fun FilePickerBottomSheet(
                         onDownload()
                         onDismiss()
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = AppDimens.minTouchTarget),
                     shape = MaterialTheme.shapes.small
                 ) {
-                    Text("Download & Install", fontWeight = FontWeight.Bold)
+                    Text(stringResource(R.string.action_download_and_install), fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1369,51 +1435,13 @@ private fun DetailSkeleton(modifier: Modifier = Modifier) {
 
 @Composable
 fun DetailErrorView(error: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
+    AppErrorState(
+        icon = Icons.Default.CloudOff,
+        title = stringResource(R.string.cf_detail_load_error),
+        message = error,
+        onRetry = onRetry,
         modifier = modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.errorContainer,
-            modifier = Modifier.size(72.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.CloudOff,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(18.dp))
-        Text(
-            text = "Failed to load mod",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = error,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        Button(
-            onClick = onRetry,
-            shape = MaterialTheme.shapes.small
-        ) {
-            Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Retry", fontWeight = FontWeight.Bold)
-        }
-    }
+    )
 }
 
 fun openInBrowser(url: String, context: Context) {

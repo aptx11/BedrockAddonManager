@@ -16,6 +16,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -24,6 +25,28 @@ import java.util.zip.ZipOutputStream
 class ModRepository(private val context: Context) {
     val storagePaths = StoragePaths(context)
 
+    private data class CachedScan<T>(
+        val basePath: String,
+        val signature: Int,
+        val items: List<T>,
+        val timestampMs: Long
+    )
+
+    private data class ParsedPackMeta(
+        val pack: ModPack,
+        val dependencyUuids: List<String>
+    )
+
+    @Volatile
+    private var worldsCache: CachedScan<MinecraftWorld>? = null
+    private val packsMetaCache = ConcurrentHashMap<PackType, CachedScan<ParsedPackMeta>>()
+
+    /** Clears in-memory directory scan caches so the next load rescans storage. */
+    fun invalidateCache() {
+        worldsCache = null
+        packsMetaCache.clear()
+    }
+
     suspend fun isRootAvailable(): Boolean = ShellProvider.isRootAvailable()
 
     suspend fun evaluateStorageAccess(): StorageAccessState = withContext(Dispatchers.IO) {
@@ -31,28 +54,54 @@ class ModRepository(private val context: Context) {
         storagePaths.evaluateAccessState(rootOk)
     }
 
+    private fun computeDirectorySignature(entries: List<File>): Int {
+        var h = entries.size
+        for (entry in entries) {
+            h = 31 * h + entry.name.hashCode()
+            val mod = entry.lastModified()
+            h = 31 * h + (mod xor (mod ushr 32)).toInt()
+        }
+        return h
+    }
+
     /**
      * Load all Minecraft Worlds from the launcher directory using SuFile/File and concurrent coroutines.
+     * Uses a directory signature cache to skip full rescans when world folders haven't changed.
      */
-    suspend fun loadWorlds(): Result<List<MinecraftWorld>> = withContext(Dispatchers.IO) {
+    suspend fun loadWorlds(forceRefresh: Boolean = false): Result<List<MinecraftWorld>> = withContext(Dispatchers.IO) {
         try {
+            val basePath = storagePaths.basePath
             val worldsDir = storagePaths.worldsPath
             val worldsDirFile = SuFile(worldsDir)
 
             if (!worldsDirFile.exists() || !worldsDirFile.isDirectory) {
                 Log.w(TAG, "Worlds directory does not exist or not a directory: $worldsDir")
+                worldsCache = null
                 return@withContext Result.success(emptyList())
             }
 
             val worldFolders = worldsDirFile.listFiles()
                 ?.filter { it.isDirectory && !it.name.startsWith(".") }
                 ?: emptyList()
+
+            val signature = computeDirectorySignature(worldFolders)
+            val cached = worldsCache
+            if (!forceRefresh &&
+                cached != null &&
+                cached.basePath == basePath &&
+                cached.signature == signature &&
+                System.currentTimeMillis() - cached.timestampMs < SCAN_CACHE_TTL_MS
+            ) {
+                return@withContext Result.success(cached.items)
+            }
+
             val cacheBase = File(context.cacheDir, "world_icons")
             val dirSizes = ShellProvider.getChildDirectorySizes(worldsDir)
 
             val worlds = worldFolders.mapConcurrently(maxConcurrency = IO_CONCURRENCY_LIMIT) { folder ->
                 val folderName = folder.name
                 val worldFolderPath = folder.absolutePath
+                val folderLastModified = folder.lastModified()
 
                 // 1. Read levelname.txt and clean formatting codes
                 val levelNamePath = "$worldFolderPath/levelname.txt"
@@ -61,11 +110,28 @@ class ModRepository(private val context: Context) {
                     ?.takeIf { it.isNotEmpty() } ?: folderName
                 val worldName = ShellProvider.stripMinecraftColorCodes(rawWorldName).ifBlank { folderName }
 
-                // 2. Cache world icon if available (world_icon.jpeg or world_icon.png)
+                // 2. Cache world icon if missing or stale (avoids redundant su calls)
                 val iconCacheFile = File(cacheBase, "${hashString(worldFolderPath)}_world_icon.jpeg")
-                val iconCached = ShellProvider.copyImageToCache("$worldFolderPath/world_icon.jpeg", iconCacheFile) ||
-                    ShellProvider.copyImageToCache("$worldFolderPath/world_icon.png", iconCacheFile)
-                val iconPath = if (iconCached && iconCacheFile.exists()) iconCacheFile.absolutePath else null
+                val cacheValid = iconCacheFile.exists() &&
+                    iconCacheFile.length() > 0 &&
+                    (folderLastModified <= 0L || iconCacheFile.lastModified() >= folderLastModified)
+
+                val iconPath = if (cacheValid) {
+                    iconCacheFile.absolutePath
+                } else {
+                    val iconCached = ShellProvider.copyImageToCache(
+                        sourcePath = "$worldFolderPath/world_icon.jpeg",
+                        targetCacheFile = iconCacheFile,
+                        sourceLastModified = folderLastModified
+                    ) || ShellProvider.copyImageToCache(
+                        sourcePath = "$worldFolderPath/world_icon.png",
+                        targetCacheFile = iconCacheFile,
+                        sourceLastModified = folderLastModified
+                    )
+                    if (iconCached && iconCacheFile.exists() && iconCacheFile.length() > 0) {
+                        iconCacheFile.absolutePath
+                    } else null
+                }
 
                 // 3. Read active resource and behavior packs concurrently
                 val (activeResources, activeBehaviors) = coroutineScope {
@@ -83,12 +149,14 @@ class ModRepository(private val context: Context) {
                     iconLocalPath = iconPath,
                     activeResourcePacks = activeResources,
                     activeBehaviorPacks = activeBehaviors,
-                    lastModified = folder.lastModified(),
+                    lastModified = folderLastModified,
                     fileSize = size
                 )
             }
 
-            Result.success(worlds.sortedByDescending { it.lastModified })
+            val sorted = worlds.sortedByDescending { it.lastModified }
+            worldsCache = CachedScan(basePath, signature, sorted, System.currentTimeMillis())
+            Result.success(sorted)
         } catch (e: CancellationException) {
             throw e
         } catch (e: SecurityException) {
@@ -124,13 +192,17 @@ class ModRepository(private val context: Context) {
 
     /**
      * Load available mod packs (Resource Packs, Behavior Packs, or Skin Packs) concurrently.
+     * Archive packs (.mcpack / .zip) are scanned in a single ZipInputStream pass per file.
+     * Reuses parsed metadata when the directory signature hasn't changed and [forceRefresh] is false.
      */
     suspend fun loadAvailablePacks(
         type: PackType,
         activeUuids: Set<String> = emptySet(),
-        knownInstalledUuids: Set<String>? = null
+        knownInstalledUuids: Set<String>? = null,
+        forceRefresh: Boolean = false
     ): Result<List<ModPack>> = withContext(Dispatchers.IO) {
         try {
+            val basePath = storagePaths.basePath
             val packsDir = when (type) {
                 PackType.RESOURCE -> storagePaths.resourcePacksPath
                 PackType.BEHAVIOR -> storagePaths.behaviorPacksPath
@@ -140,6 +212,7 @@ class ModRepository(private val context: Context) {
             val packsDirFile = SuFile(packsDir)
             if (!packsDirFile.exists() || !packsDirFile.isDirectory) {
                 Log.w(TAG, "Packs directory does not exist or not a directory: $packsDir")
+                packsMetaCache.remove(type)
                 return@withContext Result.success(emptyList())
             }
 
@@ -152,106 +225,148 @@ class ModRepository(private val context: Context) {
                 }
                 ?: emptyList()
 
-            val cacheBase = File(context.cacheDir, "pack_icons/${type.dirName}")
-            val dirSizes = ShellProvider.getChildDirectorySizes(packsDir)
+            val signature = computeDirectorySignature(packEntries)
+            val cached = packsMetaCache[type]
+            val parsedPacks: List<ParsedPackMeta> = if (
+                !forceRefresh &&
+                cached != null &&
+                cached.basePath == basePath &&
+                cached.signature == signature &&
+                System.currentTimeMillis() - cached.timestampMs < SCAN_CACHE_TTL_MS
+            ) {
+                cached.items
+            } else {
+                val cacheBase = File(context.cacheDir, "pack_icons/${type.dirName}")
+                val dirSizes = ShellProvider.getChildDirectorySizes(packsDir)
 
-            data class ParsedPack(
-                val pack: ModPack,
-                val dependencyUuids: List<String>
-            )
+                val freshlyParsed = packEntries.mapConcurrently(maxConcurrency = IO_CONCURRENCY_LIMIT) { entry ->
+                    val folderName = entry.name
+                    val packPath = entry.absolutePath
+                    val isArchive = entry.isFile
+                    val entryLastModified = entry.lastModified()
+                    val iconCacheFile = File(cacheBase, "${hashString(packPath)}_pack_icon.png")
+                    val iconCacheValid = iconCacheFile.exists() &&
+                        iconCacheFile.length() > 0 &&
+                        (entryLastModified <= 0L || iconCacheFile.lastModified() >= entryLastModified)
 
-            val parsedPacks = packEntries.mapConcurrently(maxConcurrency = IO_CONCURRENCY_LIMIT) { entry ->
-                val folderName = entry.name
-                val packPath = entry.absolutePath
-                val isArchive = entry.isFile
+                    val archiveData = if (isArchive) {
+                        readArchivePackSinglePass(
+                            archiveFile = entry,
+                            iconCacheFile = iconCacheFile,
+                            extractIcon = !iconCacheValid
+                        )
+                    } else null
 
-                val manifestText = if (isArchive) {
-                    readTextEntryFromArchive(entry, "manifest.json")
-                } else {
-                    ShellProvider.readFileText("$packPath/manifest.json")
-                } ?: return@mapConcurrently null
+                    val manifestText = if (isArchive) {
+                        archiveData?.manifestText
+                    } else {
+                        ShellProvider.readFileText("$packPath/manifest.json")
+                    } ?: return@mapConcurrently null
 
-                val manifest: PackManifest = try {
-                    PackManifest.gson.fromJson(ContentFiles.withoutComments(manifestText), PackManifest::class.java)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed parsing manifest for $folderName", e)
-                    return@mapConcurrently null
-                } ?: return@mapConcurrently null
+                    val manifest: PackManifest = try {
+                        PackManifest.gson.fromJson(ContentFiles.withoutComments(manifestText), PackManifest::class.java)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Failed parsing manifest for $folderName", e)
+                        return@mapConcurrently null
+                    } ?: return@mapConcurrently null
 
-                val header = manifest.header
-                val uuid = header?.uuidSafe?.takeIf { it.isNotBlank() }
-                    ?: manifest.modulesSafe.firstOrNull { it.uuidSafe.isNotBlank() }?.uuidSafe
-                    ?: return@mapConcurrently null
+                    val header = manifest.header
+                    val uuid = header?.uuidSafe?.takeIf { it.isNotBlank() }
+                        ?: manifest.modulesSafe.firstOrNull { it.uuidSafe.isNotBlank() }?.uuidSafe
+                        ?: return@mapConcurrently null
 
-                // Resolve translated names & descriptions, then strip Minecraft § codes
-                val rawName = header?.nameSafe ?: ""
-                val rawDescription = header?.description ?: ""
-                val (resolvedName, resolvedDescription) = resolveFromLangFiles(
-                    packFolderPath = packPath,
-                    originalName = rawName,
-                    originalDescription = rawDescription
-                )
+                    // Resolve translated names & descriptions, then strip Minecraft § codes
+                    val rawName = header?.nameSafe ?: ""
+                    val rawDescription = header?.description ?: ""
+                    val (resolvedName, resolvedDescription) = if (isArchive) {
+                        if (!shouldResolveFromLangFiles(rawName, rawDescription)) {
+                            ShellProvider.stripMinecraftColorCodes(rawName) to
+                                ShellProvider.stripMinecraftColorCodes(rawDescription)
+                        } else {
+                            val translations = buildTranslationsFromLangEntries(archiveData?.langEntries.orEmpty())
+                            resolveWithTranslations(rawName, rawDescription, translations)
+                        }
+                    } else {
+                        resolveFromLangFiles(
+                            packFolderPath = packPath,
+                            originalName = rawName,
+                            originalDescription = rawDescription
+                        )
+                    }
 
-                val cleanName = ShellProvider.stripMinecraftColorCodes(
-                    resolvedName.ifBlank { rawName.ifBlank { folderName } }
-                ).ifBlank { folderName }
-                val cleanDescription = ShellProvider.stripMinecraftColorCodes(
-                    resolvedDescription.ifBlank { rawDescription }
-                )
+                    val cleanName = ShellProvider.stripMinecraftColorCodes(
+                        resolvedName.ifBlank { rawName.ifBlank { folderName } }
+                    ).ifBlank { folderName }
+                    val cleanDescription = ShellProvider.stripMinecraftColorCodes(
+                        resolvedDescription.ifBlank { rawDescription }
+                    )
 
-                val version = header?.versionSafe ?: listOf(1, 0, 0)
-                val versionString = version.joinToString(".")
-                val authors = manifest.metadata?.authorsSafe
-                    ?.map { ShellProvider.stripMinecraftColorCodes(it) }
-                    ?: emptyList()
-                val minEngine = header?.minEngineVersion?.takeIf { it.isNotEmpty() }?.joinToString(".")
+                    val version = header?.versionSafe ?: listOf(1, 0, 0)
+                    val versionString = version.joinToString(".")
+                    val authors = manifest.metadata?.authorsSafe
+                        ?.map { ShellProvider.stripMinecraftColorCodes(it) }
+                        ?: emptyList()
+                    val minEngine = header?.minEngineVersion?.takeIf { it.isNotEmpty() }?.joinToString(".")
 
-                val iconCacheFile = File(cacheBase, "${hashString(packPath)}_pack_icon.png")
-                val iconPath = if (iconCacheFile.exists() && iconCacheFile.length() > 0) {
-                    iconCacheFile.absolutePath
-                } else if (isArchive) {
-                    val extracted = extractImageFromArchive(entry, "pack_icon.png", iconCacheFile)
-                    if (extracted && iconCacheFile.exists() && iconCacheFile.length() > 0) iconCacheFile.absolutePath else null
-                } else {
-                    val iconCached = ShellProvider.copyImageToCache("$packPath/pack_icon.png", iconCacheFile) ||
-                        ShellProvider.copyImageToCache("$packPath/pack_icon.jpg", iconCacheFile)
-                    if (iconCached && iconCacheFile.exists() && iconCacheFile.length() > 0) iconCacheFile.absolutePath else null
-                }
+                    val iconPath = if (iconCacheValid) {
+                        iconCacheFile.absolutePath
+                    } else if (isArchive) {
+                        if (archiveData?.iconExtracted == true && iconCacheFile.exists() && iconCacheFile.length() > 0) {
+                            iconCacheFile.absolutePath
+                        } else null
+                    } else {
+                        val iconCached = ShellProvider.copyImageToCache(
+                            sourcePath = "$packPath/pack_icon.png",
+                            targetCacheFile = iconCacheFile,
+                            sourceLastModified = entryLastModified
+                        ) || ShellProvider.copyImageToCache(
+                            sourcePath = "$packPath/pack_icon.jpg",
+                            targetCacheFile = iconCacheFile,
+                            sourceLastModified = entryLastModified
+                        )
+                        if (iconCached && iconCacheFile.exists() && iconCacheFile.length() > 0) {
+                            iconCacheFile.absolutePath
+                        } else null
+                    }
 
-                val fileSize = if (isArchive) {
-                    entry.length()
-                } else {
-                    dirSizes[folderName] ?: ContentFiles.directorySize(entry)
-                }
+                    val fileSize = if (isArchive) {
+                        entry.length()
+                    } else {
+                        dirSizes[folderName] ?: ContentFiles.directorySize(entry)
+                    }
 
-                val depUuids = if (type == PackType.BEHAVIOR) {
-                    manifest.dependenciesSafe
-                        .mapNotNull { it.uuid?.trim()?.takeIf { id -> id.isNotBlank() && id != uuid } }
-                        .distinct()
-                } else {
-                    emptyList()
-                }
+                    val depUuids = if (type == PackType.BEHAVIOR) {
+                        manifest.dependenciesSafe
+                            .mapNotNull { it.uuid?.trim()?.takeIf { id -> id.isNotBlank() && id != uuid } }
+                            .distinct()
+                    } else {
+                        emptyList()
+                    }
 
-                ParsedPack(
-                    pack = ModPack(
-                        folderName = folderName,
-                        packType = type,
-                        uuid = uuid,
-                        name = cleanName,
-                        description = cleanDescription,
-                        version = version,
-                        versionString = versionString,
-                        authors = authors,
-                        minEngineVersion = minEngine,
-                        iconLocalPath = iconPath,
-                        isActive = activeUuids.contains(uuid),
-                        lastModified = entry.lastModified(),
-                        fileSize = fileSize,
-                        isArchiveFile = isArchive
-                    ),
-                    dependencyUuids = depUuids
-                )
-            }.filterNotNull()
+                    ParsedPackMeta(
+                        pack = ModPack(
+                            folderName = folderName,
+                            packType = type,
+                            uuid = uuid,
+                            name = cleanName,
+                            description = cleanDescription,
+                            version = version,
+                            versionString = versionString,
+                            authors = authors,
+                            minEngineVersion = minEngine,
+                            iconLocalPath = iconPath,
+                            isActive = false,
+                            lastModified = entryLastModified,
+                            fileSize = fileSize,
+                            isArchiveFile = isArchive
+                        ),
+                        dependencyUuids = depUuids
+                    )
+                }.filterNotNull()
+
+                packsMetaCache[type] = CachedScan(basePath, signature, freshlyParsed, System.currentTimeMillis())
+                freshlyParsed
+            }
 
             // Flag duplicate header UUIDs within the scanned packs
             val uuidCounts = parsedPacks.groupingBy { it.pack.uuid }.eachCount()
@@ -264,6 +379,7 @@ class ModRepository(private val context: Context) {
                     emptyList()
                 }
                 pack.copy(
+                    isActive = activeUuids.contains(pack.uuid),
                     hasDuplicateUuid = (uuidCounts[pack.uuid] ?: 0) > 1,
                     missingDependencies = missingDeps
                 )
@@ -290,11 +406,12 @@ class ModRepository(private val context: Context) {
      */
     suspend fun loadAllLocalPacks(
         activeResourceUuids: Set<String> = emptySet(),
-        activeBehaviorUuids: Set<String> = emptySet()
+        activeBehaviorUuids: Set<String> = emptySet(),
+        forceRefresh: Boolean = false
     ): Triple<Result<List<ModPack>>, Result<List<ModPack>>, Result<List<ModPack>>> = coroutineScope {
-        val resDeferred = async { loadAvailablePacks(PackType.RESOURCE, activeResourceUuids) }
-        val behDeferred = async { loadAvailablePacks(PackType.BEHAVIOR, activeBehaviorUuids) }
-        val skinDeferred = async { loadAvailablePacks(PackType.SKIN) }
+        val resDeferred = async { loadAvailablePacks(PackType.RESOURCE, activeResourceUuids, forceRefresh = forceRefresh) }
+        val behDeferred = async { loadAvailablePacks(PackType.BEHAVIOR, activeBehaviorUuids, forceRefresh = forceRefresh) }
+        val skinDeferred = async { loadAvailablePacks(PackType.SKIN, forceRefresh = forceRefresh) }
 
         val resResult = resDeferred.await()
         val behResult = behDeferred.await()
@@ -368,6 +485,7 @@ class ModRepository(private val context: Context) {
             )
 
             if (success) {
+                worldsCache = null
                 Result.success(Unit)
             } else {
                 Result.failure(IOException("Failed to write updated packs to $jsonFilePath"))
@@ -417,24 +535,27 @@ class ModRepository(private val context: Context) {
                 }
             }
 
-            // Clean up references from all worlds in one pass per world/packType
+            // Clean up references from worlds only when a world actually references a deleted UUID
             val worldsDirFile = SuFile(storagePaths.worldsPath)
             if (worldsDirFile.exists() && worldsDirFile.isDirectory) {
                 val worldFolders = worldsDirFile.listFiles()?.filter { it.isDirectory } ?: emptyList()
                 val resDeactivate = packs.filter { it.packType == PackType.RESOURCE }
                 val behDeactivate = packs.filter { it.packType == PackType.BEHAVIOR }
+                val resDeactivateUuids = resDeactivate.map { it.uuid }.toSet()
+                val behDeactivateUuids = behDeactivate.map { it.uuid }.toSet()
 
                 worldFolders.mapConcurrently(maxConcurrency = IO_CONCURRENCY_LIMIT) { worldFolder ->
                     val worldPath = worldFolder.absolutePath
-                    if (resDeactivate.isNotEmpty()) {
-                        updateWorldPacks(worldPath, PackType.RESOURCE, emptyList(), resDeactivate)
+                    if (resDeactivateUuids.isNotEmpty()) {
+                        removeUuidsFromWorldIfPresent(worldPath, PackType.RESOURCE, resDeactivateUuids)
                     }
-                    if (behDeactivate.isNotEmpty()) {
-                        updateWorldPacks(worldPath, PackType.BEHAVIOR, emptyList(), behDeactivate)
+                    if (behDeactivateUuids.isNotEmpty()) {
+                        removeUuidsFromWorldIfPresent(worldPath, PackType.BEHAVIOR, behDeactivateUuids)
                     }
                 }
             }
 
+            invalidateCache()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -442,6 +563,31 @@ class ModRepository(private val context: Context) {
             Log.e(TAG, "Error deleting mod packs", e)
             Result.failure(e)
         }
+    }
+
+    /**
+     * Reads a world's pack JSON file and writes it back only if at least one UUID in
+     * [uuidsToRemove] is actually present, avoiding redundant writes and `.bak` churn.
+     */
+    private suspend fun removeUuidsFromWorldIfPresent(
+        worldFolderPath: String,
+        type: PackType,
+        uuidsToRemove: Set<String>
+    ) {
+        if (type.jsonFileName.isBlank() || uuidsToRemove.isEmpty()) return
+        val existingEntries = loadActivePackEntries(worldFolderPath, type)
+        if (existingEntries.isEmpty()) return
+        val filteredEntries = existingEntries.filterNot { uuidsToRemove.contains(it.packId) }
+        if (filteredEntries.size == existingEntries.size) return
+
+        val jsonFilePath = "$worldFolderPath/${type.jsonFileName}"
+        val jsonOutput = PackManifest.gson.toJson(filteredEntries)
+        ShellProvider.writeFileText(
+            context = context,
+            targetFilePath = jsonFilePath,
+            content = jsonOutput,
+            createBackup = true
+        )
     }
 
     /**
@@ -531,48 +677,70 @@ class ModRepository(private val context: Context) {
         }
     }
 
-    private fun readTextEntryFromArchive(archiveFile: File, targetFileName: String): String? {
-        return try {
-            openPackInputStream(archiveFile).use { input ->
-                ZipInputStream(input).use { zip ->
-                    var entry = zip.nextEntry
-                    while (entry != null) {
-                        if (!entry.isDirectory) {
-                            val name = entry.name.replace('\\', '/')
-                            if (name.equals(targetFileName, ignoreCase = true) ||
-                                name.substringAfterLast('/').equals(targetFileName, ignoreCase = true)
-                            ) {
-                                return zip.readBytes().toString(Charsets.UTF_8)
-                            }
-                        }
-                        zip.closeEntry()
-                        entry = zip.nextEntry
-                    }
-                }
-            }
-            null
-        } catch (_: Throwable) {
-            null
-        }
-    }
+    private data class ArchivePackData(
+        val manifestText: String?,
+        val langEntries: Map<String, String>,
+        val iconExtracted: Boolean
+    )
 
-    private fun extractImageFromArchive(archiveFile: File, targetFileName: String, destFile: File): Boolean {
-        return try {
-            destFile.parentFile?.mkdirs()
+    /**
+     * Reads `manifest.json`, `.lang` files under `texts/`, and `pack_icon.(png|jpg)` from an archive pack
+     * in a single ZipInputStream pass so each `.mcpack`/`.zip` is opened only once.
+     */
+    private fun readArchivePackSinglePass(
+        archiveFile: File,
+        iconCacheFile: File,
+        extractIcon: Boolean
+    ): ArchivePackData {
+        var manifestText: String? = null
+        val langEntries = mutableMapOf<String, String>()
+        var iconExtracted = false
+
+        try {
+            val buffer = ByteArray(4096)
             openPackInputStream(archiveFile).use { input ->
                 ZipInputStream(input).use { zip ->
                     var entry = zip.nextEntry
                     while (entry != null) {
                         if (!entry.isDirectory) {
-                            val name = entry.name.replace('\\', '/')
-                            if (name.equals(targetFileName, ignoreCase = true) ||
-                                name.substringAfterLast('/').equals(targetFileName, ignoreCase = true)
-                            ) {
-                                FileOutputStream(destFile).use { output ->
-                                    zip.copyTo(output)
+                            val normalizedName = entry.name.replace('\\', '/')
+                            val fileName = normalizedName.substringAfterLast('/')
+                            when {
+                                manifestText == null && fileName.equals("manifest.json", ignoreCase = true) -> {
+                                    // Prefer root-level or shallowest manifest.json
+                                    val baos = ByteArrayOutputStream()
+                                    var len: Int
+                                    while (zip.read(buffer).also { len = it } > 0) {
+                                        baos.write(buffer, 0, len)
+                                    }
+                                    manifestText = baos.toString("UTF-8")
                                 }
-                                destFile.setReadable(true, false)
-                                return true
+                                extractIcon && !iconExtracted && (
+                                    fileName.equals("pack_icon.png", ignoreCase = true) ||
+                                        fileName.equals("pack_icon.jpg", ignoreCase = true)
+                                    ) -> {
+                                    iconCacheFile.parentFile?.mkdirs()
+                                    FileOutputStream(iconCacheFile).use { output ->
+                                        var len: Int
+                                        while (zip.read(buffer).also { len = it } > 0) {
+                                            output.write(buffer, 0, len)
+                                        }
+                                    }
+                                    iconCacheFile.setReadable(true, false)
+                                    iconExtracted = true
+                                }
+                                fileName.endsWith(".lang", ignoreCase = true) -> {
+                                    val segments = normalizedName.split('/')
+                                    val textsIndex = segments.indexOfLast { it.equals("texts", ignoreCase = true) }
+                                    if (textsIndex != -1 && textsIndex == segments.size - 2) {
+                                        val baos = ByteArrayOutputStream()
+                                        var len: Int
+                                        while (zip.read(buffer).also { len = it } > 0) {
+                                            baos.write(buffer, 0, len)
+                                        }
+                                        langEntries[fileName] = baos.toString("UTF-8")
+                                    }
+                                }
                             }
                         }
                         zip.closeEntry()
@@ -580,10 +748,15 @@ class ModRepository(private val context: Context) {
                     }
                 }
             }
-            false
         } catch (_: Throwable) {
-            false
+            // Return whatever was successfully parsed before the error
         }
+
+        return ArchivePackData(
+            manifestText = manifestText,
+            langEntries = langEntries,
+            iconExtracted = iconExtracted
+        )
     }
 
     fun resolveFromLangFiles(
@@ -594,17 +767,31 @@ class ModRepository(private val context: Context) {
 
     private fun hashString(input: String): String {
         return try {
-            val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray())
-            bytes.joinToString("") { "%02x".format(it) }
-        } catch (e: Exception) {
-            input.hashCode().toString()
+            val digest = SHA256_DIGEST.get() ?: MessageDigest.getInstance("SHA-256").also { SHA256_DIGEST.set(it) }
+            digest.reset()
+            val bytes = digest.digest(input.toByteArray(Charsets.UTF_8))
+            // Truncate SHA-256 to 16 bytes (32 hex chars) using a fast lookup table
+            val chars = CharArray(32)
+            for (i in 0 until 16) {
+                val v = bytes[i].toInt() and 0xFF
+                chars[i * 2] = HEX_CHARS[v ushr 4]
+                chars[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+            }
+            String(chars)
+        } catch (_: Exception) {
+            input.hashCode().toUInt().toString(16)
         }
     }
 
     companion object {
         private const val TAG = "ModRepository"
         private const val IO_CONCURRENCY_LIMIT = 8
+        private const val SCAN_CACHE_TTL_MS = 60_000L // 1 minute stale-while-revalidate window
         private val ARCHIVE_EXTENSIONS = setOf("mcpack", "zip")
+        private val HEX_CHARS = "0123456789abcdef".toCharArray()
+        private val SHA256_DIGEST: ThreadLocal<MessageDigest> = ThreadLocal.withInitial {
+            MessageDigest.getInstance("SHA-256")
+        }
 
         internal fun shouldResolveFromLangFiles(
             originalName: String,
@@ -788,6 +975,10 @@ class ModRepository(private val context: Context) {
                 return emptyMap()
             }
 
+            return buildTranslationsFromLangEntries(langEntries)
+        }
+
+        internal fun buildTranslationsFromLangEntries(langEntries: Map<String, String>): Map<String, String> {
             if (langEntries.isEmpty()) return emptyMap()
 
             val enUsKey = langEntries.keys.find { it.equals("en_US.lang", ignoreCase = true) }

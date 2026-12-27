@@ -24,11 +24,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bedrock.addonsmanager.R
+import com.bedrock.addonsmanager.ui.components.StatusBadge
 import com.bedrock.addonsmanager.ui.components.openAllFilesAccessSettings
 import com.bedrock.addonsmanager.ui.theme.*
 import com.bedrock.addonsmanager.ui.viewmodel.MainViewModel
@@ -41,7 +44,7 @@ fun SettingsScreen(
     mainViewModel: MainViewModel? = null,
     onBack: (() -> Unit)? = null
 ) {
-    val settings by themeViewModel.themeSettings.collectAsState()
+    val settings by themeViewModel.themeSettings.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     var showCustomColorPicker by remember { mutableStateOf(false) }
@@ -50,13 +53,13 @@ fun SettingsScreen(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             LargeTopAppBar(
-                title = { Text("Settings") },
+                title = { Text(stringResource(R.string.settings_title)) },
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back"
+                                contentDescription = stringResource(R.string.action_back)
                             )
                         }
                     }
@@ -75,23 +78,23 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            contentPadding = PaddingValues(bottom = AppSpacing.xxl),
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)
         ) {
-            item(key = "preview") {
+            item(key = "preview", contentType = "preview") {
                 LivePreviewCard()
             }
 
-            item(key = "header_theme") {
+            item(key = "header_theme", contentType = "header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.Palette,
-                    title = "Theme & Colors"
+                    title = stringResource(R.string.settings_section_theme)
                 )
             }
 
-            item(key = "theme_mode") {
+            item(key = "theme_mode", contentType = "segmented") {
                 SettingsListItem(
-                    headlineText = "Theme Mode",
+                    headlineText = stringResource(R.string.settings_theme_mode),
                     supportingText = settings.themeMode.displayName,
                     leadingIcon = Icons.Default.DarkMode,
                     trailingContent = {
@@ -106,12 +109,14 @@ fun SettingsScreen(
                                     ),
                                     label = {
                                         Text(
-                                            text = when (mode) {
-                                                ThemeMode.SYSTEM -> "Auto"
-                                                ThemeMode.LIGHT -> "Light"
-                                                ThemeMode.DARK -> "Dark"
-                                            },
-                                            fontSize = 12.sp,
+                                            text = stringResource(
+                                                when (mode) {
+                                                    ThemeMode.SYSTEM -> R.string.settings_mode_auto
+                                                    ThemeMode.LIGHT -> R.string.settings_mode_light
+                                                    ThemeMode.DARK -> R.string.settings_mode_dark
+                                                }
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
                                             maxLines = 1
                                         )
                                     }
@@ -123,10 +128,10 @@ fun SettingsScreen(
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                item(key = "dynamic_color") {
+                item(key = "dynamic_color", contentType = "switch") {
                     SettingsSwitchItem(
-                        headlineText = "Material You",
-                        supportingText = "Use wallpaper-based dynamic colors",
+                        headlineText = stringResource(R.string.settings_dynamic_color),
+                        supportingText = stringResource(R.string.settings_dynamic_color_sub),
                         leadingIcon = Icons.Default.AutoAwesome,
                         checked = settings.dynamicColor,
                         onCheckedChange = { themeViewModel.setDynamicColor(it) }
@@ -135,15 +140,17 @@ fun SettingsScreen(
             }
 
             if (!settings.dynamicColor) {
-                item(key = "accent_label") {
+                item(key = "accent_label", contentType = "item") {
                     SettingsListItem(
-                        headlineText = "Accent Color",
-                        supportingText = if (settings.customAccentColor != null) "Custom color" else settings.themePreset.displayName,
+                        headlineText = stringResource(R.string.settings_accent_color),
+                        supportingText = if (settings.customAccentColor != null) {
+                            stringResource(R.string.settings_custom_color)
+                        } else settings.themePreset.displayName,
                         leadingIcon = Icons.Default.ColorLens
                     )
                 }
 
-                item(key = "accent_presets") {
+                item(key = "accent_presets", contentType = "presets") {
                     ColorPresetRow(
                         selectedPreset = if (settings.customAccentColor == null) settings.themePreset else null,
                         onPresetSelected = { themeViewModel.setThemePreset(it) },
@@ -153,33 +160,33 @@ fun SettingsScreen(
                 }
             }
 
-            item(key = "header_amoled") {
+            item(key = "header_amoled", contentType = "header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.Contrast,
-                    title = "AMOLED & Contrast"
+                    title = stringResource(R.string.settings_section_amoled)
                 )
             }
 
-            item(key = "amoled_switch") {
+            item(key = "amoled_switch", contentType = "switch") {
                 SettingsSwitchItem(
-                    headlineText = "Pure AMOLED Black",
-                    supportingText = "True #000000 backgrounds with crisp outline borders (dark theme)",
+                    headlineText = stringResource(R.string.settings_amoled_title),
+                    supportingText = stringResource(R.string.settings_amoled_sub),
                     leadingIcon = Icons.Default.BrightnessLow,
                     checked = settings.amoledBlack,
                     onCheckedChange = { themeViewModel.setAmoledBlack(it) }
                 )
             }
 
-            item(key = "header_layout") {
+            item(key = "header_layout", contentType = "header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.Dashboard,
-                    title = "Layout & Shapes"
+                    title = stringResource(R.string.settings_section_layout)
                 )
             }
 
-            item(key = "corner_style") {
+            item(key = "corner_style", contentType = "segmented") {
                 SettingsListItem(
-                    headlineText = "Corner Style",
+                    headlineText = stringResource(R.string.settings_corner_style),
                     supportingText = settings.cornerStyle.displayName,
                     leadingIcon = Icons.Default.RoundedCorner,
                     trailingContent = {
@@ -194,12 +201,14 @@ fun SettingsScreen(
                                     ),
                                     label = {
                                         Text(
-                                            text = when (style) {
-                                                CornerStyle.ROUNDED -> "Round"
-                                                CornerStyle.SOFT -> "Soft"
-                                                CornerStyle.SHARP -> "Sharp"
-                                            },
-                                            fontSize = 12.sp,
+                                            text = stringResource(
+                                                when (style) {
+                                                    CornerStyle.ROUNDED -> R.string.settings_corner_round
+                                                    CornerStyle.SOFT -> R.string.settings_corner_soft
+                                                    CornerStyle.SHARP -> R.string.settings_corner_sharp
+                                                }
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
                                             maxLines = 1
                                         )
                                     }
@@ -210,9 +219,9 @@ fun SettingsScreen(
                 )
             }
 
-            item(key = "list_density") {
+            item(key = "list_density", contentType = "segmented") {
                 SettingsListItem(
-                    headlineText = "List Density",
+                    headlineText = stringResource(R.string.settings_list_density),
                     supportingText = settings.listDensity.displayName,
                     leadingIcon = Icons.Default.ViewCompact,
                     trailingContent = {
@@ -227,11 +236,13 @@ fun SettingsScreen(
                                     ),
                                     label = {
                                         Text(
-                                            text = when (density) {
-                                                ListDensity.COMFORTABLE -> "Cozy"
-                                                ListDensity.COMPACT -> "Dense"
-                                            },
-                                            fontSize = 12.sp,
+                                            text = stringResource(
+                                                when (density) {
+                                                    ListDensity.COMFORTABLE -> R.string.settings_density_cozy
+                                                    ListDensity.COMPACT -> R.string.settings_density_dense
+                                                }
+                                            ),
+                                            style = MaterialTheme.typography.labelMedium,
                                             maxLines = 1
                                         )
                                     }
@@ -243,22 +254,22 @@ fun SettingsScreen(
             }
 
             if (mainViewModel != null) {
-                item(key = "storage_section") {
+                item(key = "storage_section", contentType = "storage") {
                     StorageBehaviorSection(mainViewModel = mainViewModel)
                 }
             }
 
-            item(key = "header_about") {
+            item(key = "header_about", contentType = "header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.Info,
-                    title = "About"
+                    title = stringResource(R.string.settings_section_about)
                 )
             }
 
-            item(key = "about_item") {
+            item(key = "about_item", contentType = "item") {
                 SettingsListItem(
-                    headlineText = "Bedrock Addons Manager",
-                    supportingText = "v1.1.0 • Material Design 3",
+                    headlineText = stringResource(R.string.app_name),
+                    supportingText = stringResource(R.string.settings_about_version),
                     leadingIcon = Icons.Default.Extension
                 )
             }
@@ -296,7 +307,7 @@ private fun LivePreviewCard() {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Preview",
+                text = stringResource(R.string.settings_preview),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -311,11 +322,11 @@ private fun LivePreviewCard() {
                 Surface(
                     color = Color.Transparent,
                     shape = MaterialTheme.shapes.medium,
-                    border = amoledSurfaceBorder()
+                    border = amoledSurfaceBorder(subtle = true)
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(AppSpacing.md),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(
@@ -328,20 +339,20 @@ private fun LivePreviewCard() {
                                     imageVector = Icons.Default.Extension,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(AppDimens.iconLg)
                                 )
                             }
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Example Addon",
+                                text = stringResource(R.string.settings_example_addon),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "[1, 0, 0] • 2.4 MB",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = stringResource(R.string.settings_example_meta),
+                                style = MaterialTheme.typography.bodySmall.tabular(),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -352,28 +363,28 @@ private fun LivePreviewCard() {
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
             ) {
                 FilterChip(
                     selected = true,
                     onClick = {},
-                    label = { Text("Active") },
+                    label = { Text(stringResource(R.string.settings_chip_active)) },
                     leadingIcon = {
                         Icon(
                             Icons.Default.Check,
                             contentDescription = null,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(AppDimens.iconSm)
                         )
                     }
                 )
                 FilterChip(
                     selected = false,
                     onClick = {},
-                    label = { Text("Inactive") }
+                    label = { Text(stringResource(R.string.settings_chip_inactive)) }
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 FilledTonalButton(onClick = {}) {
-                    Text("Install")
+                    Text(stringResource(R.string.action_install))
                 }
             }
         }
@@ -405,7 +416,7 @@ private fun ColorPresetRow(
         }
 
         ColorPresetChip(
-            label = "Custom",
+            label = stringResource(R.string.settings_custom_label),
             color = customColor ?: MaterialTheme.colorScheme.surfaceVariant,
             isSelected = customColor != null,
             onClick = onCustomColorClick,
@@ -498,14 +509,14 @@ private fun CustomColorPickerDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                "Custom Accent Color",
+                stringResource(R.string.settings_picker_title),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
             Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.lg),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Surface(
@@ -518,7 +529,7 @@ private fun CustomColorPickerDialog(
 
                 Column {
                     Text(
-                        text = "Hue",
+                        text = stringResource(R.string.settings_picker_hue),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -535,7 +546,7 @@ private fun CustomColorPickerDialog(
 
                 Column {
                     Text(
-                        text = "Saturation",
+                        text = stringResource(R.string.settings_picker_saturation),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -552,7 +563,7 @@ private fun CustomColorPickerDialog(
 
                 Column {
                     Text(
-                        text = "Brightness",
+                        text = stringResource(R.string.settings_picker_brightness),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -582,9 +593,10 @@ private fun CustomColorPickerDialog(
                             }
                         }
                     },
-                    label = { Text("Hex Color") },
+                    label = { Text(stringResource(R.string.settings_picker_hex)) },
                     prefix = { Text("#") },
                     singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium
                 )
@@ -592,12 +604,12 @@ private fun CustomColorPickerDialog(
         },
         confirmButton = {
             Button(onClick = { onColorSelected(currentColor) }) {
-                Text("Apply", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.action_apply), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancel")
+                Text(stringResource(R.string.action_cancel))
             }
         },
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -714,33 +726,34 @@ private fun SettingsSwitchItem(
 
 @Composable
 private fun StorageBehaviorSection(mainViewModel: MainViewModel) {
-    val uiState by mainViewModel.uiState.collectAsState()
+    val uiState by mainViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var editedPath by remember(uiState.currentBasePath) { mutableStateOf(uiState.currentBasePath) }
+    val scheme = MaterialTheme.colorScheme
 
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
         SettingsSectionHeader(
             icon = Icons.Default.Folder,
-            title = "Storage & Behavior"
+            title = stringResource(R.string.settings_section_storage)
         )
 
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.xs),
             shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = amoledSurfaceBorder()
+            color = scheme.surfaceContainer,
+            border = amoledSurfaceBorder(subtle = true)
         ) {
             Column(
-                modifier = Modifier.padding(16.dp),
+                modifier = Modifier.padding(AppSpacing.lg),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Base Mojang Directory",
+                    text = stringResource(R.string.settings_base_dir),
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = scheme.onSurface
                 )
 
                 OutlinedTextField(
@@ -748,17 +761,16 @@ private fun StorageBehaviorSection(mainViewModel: MainViewModel) {
                     onValueChange = { editedPath = it },
                     modifier = Modifier.fillMaxWidth(),
                     textStyle = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 12.sp
+                        fontFamily = FontFamily.Monospace
                     ),
                     singleLine = false,
                     maxLines = 3,
                     shape = MaterialTheme.shapes.small,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface
+                        focusedBorderColor = scheme.primary,
+                        unfocusedBorderColor = scheme.outlineVariant,
+                        focusedTextColor = scheme.onSurface,
+                        unfocusedTextColor = scheme.onSurface
                     )
                 )
 
@@ -771,72 +783,75 @@ private fun StorageBehaviorSection(mainViewModel: MainViewModel) {
                         onClick = {
                             mainViewModel.resetBasePath()
                             editedPath = uiState.currentBasePath
-                        }
+                        },
+                        modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                     ) {
-                        Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Reset Default")
+                        Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm))
+                        Spacer(modifier = Modifier.width(AppSpacing.xs))
+                        Text(stringResource(R.string.action_reset_default))
                     }
 
                     Button(
                         onClick = {
                             mainViewModel.setCustomBasePath(editedPath)
                         },
-                        shape = MaterialTheme.shapes.small
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                     ) {
-                        Text("Apply Path")
+                        Text(stringResource(R.string.action_apply_path))
                     }
                 }
             }
         }
 
         SettingsListItem(
-            headlineText = "Root Access (libsu)",
-            supportingText = if (uiState.isRootGranted) "Root access active" else "Root not detected",
+            headlineText = stringResource(R.string.settings_root_title),
+            supportingText = stringResource(
+                if (uiState.isRootGranted) R.string.settings_root_active else R.string.settings_root_missing
+            ),
             leadingIcon = if (uiState.isRootGranted) Icons.Default.CheckCircle else Icons.Default.Warning,
             trailingContent = {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = if (uiState.isRootGranted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer
-                ) {
-                    Text(
-                        text = if (uiState.isRootGranted) "ACTIVE" else "UNAVAILABLE",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (uiState.isRootGranted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
+                StatusBadge(
+                    text = stringResource(
+                        if (uiState.isRootGranted) R.string.status_active else R.string.status_unavailable
+                    ),
+                    containerColor = if (uiState.isRootGranted) {
+                        scheme.primaryContainer.copy(alpha = 0.65f)
+                    } else {
+                        scheme.errorContainer.copy(alpha = 0.65f)
+                    },
+                    contentColor = if (uiState.isRootGranted) scheme.onPrimaryContainer else scheme.onErrorContainer,
+                    leadingDotColor = if (uiState.isRootGranted) scheme.primary else scheme.error,
+                    borderColor = (if (uiState.isRootGranted) scheme.primary else scheme.error).copy(alpha = 0.35f)
+                )
             }
         )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val allFilesGranted = uiState.storageAccess.hasAllFilesAccess
             SettingsListItem(
-                headlineText = "All Files Access",
-                supportingText = if (allFilesGranted) "Granted for shared storage paths" else "Needed for /storage/emulated/0/... without root",
+                headlineText = stringResource(R.string.settings_all_files_title),
+                supportingText = stringResource(
+                    if (allFilesGranted) R.string.settings_all_files_granted else R.string.settings_all_files_needed
+                ),
                 leadingIcon = if (allFilesGranted) Icons.Default.FolderOpen else Icons.Default.Lock,
                 trailingContent = {
                     if (allFilesGranted) {
-                        Surface(
-                            shape = MaterialTheme.shapes.small,
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = "GRANTED",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
+                        StatusBadge(
+                            text = stringResource(R.string.status_granted),
+                            containerColor = scheme.primaryContainer.copy(alpha = 0.65f),
+                            contentColor = scheme.onPrimaryContainer,
+                            leadingDotColor = scheme.primary,
+                            borderColor = scheme.primary.copy(alpha = 0.35f)
+                        )
                     } else {
                         FilledTonalButton(
                             onClick = { openAllFilesAccessSettings(context) },
                             shape = MaterialTheme.shapes.small,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
+                            modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                         ) {
-                            Text("Grant", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(stringResource(R.string.action_grant), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

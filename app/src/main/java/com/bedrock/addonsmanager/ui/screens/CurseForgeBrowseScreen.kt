@@ -11,11 +11,9 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -28,34 +26,44 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.bedrock.addonsmanager.R
+import com.bedrock.addonsmanager.core.curseforge.CurseForgeErrorKind
 import com.bedrock.addonsmanager.core.curseforge.model.Content
 import com.bedrock.addonsmanager.core.curseforge.model.ContentCategory
+import com.bedrock.addonsmanager.ui.components.AppEmptyState
+import com.bedrock.addonsmanager.ui.components.AppErrorState
+import com.bedrock.addonsmanager.ui.components.AppSearchBar
+import com.bedrock.addonsmanager.ui.components.AppSortMenuButton
 import com.bedrock.addonsmanager.ui.components.ShimmerBox
 import com.bedrock.addonsmanager.ui.components.rememberShimmerBrush
+import com.bedrock.addonsmanager.ui.theme.AppDimens
+import com.bedrock.addonsmanager.ui.theme.AppSpacing
 import com.bedrock.addonsmanager.ui.theme.LocalIsAmoledBlack
 import com.bedrock.addonsmanager.ui.theme.amoledSurfaceBorder
+import com.bedrock.addonsmanager.ui.theme.tabular
 import com.bedrock.addonsmanager.ui.viewmodel.CurseForgeBrowseViewModel
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_LAST_UPDATED
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_NAME
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_POPULARITY
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_TOTAL_DOWNLOADS
 import java.util.Locale
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+
+private data class QuickClassOption(val id: Int, val labelRes: Int)
 
 private val QUICK_CLASS_OPTIONS = listOf(
-    0 to "All",
-    4984 to "Addons",
-    6913 to "Worlds",
-    6929 to "Textures",
-    6925 to "Skins",
-    6940 to "Scripts"
+    QuickClassOption(0, R.string.cf_filter_all),
+    QuickClassOption(4984, R.string.cf_filter_addons),
+    QuickClassOption(6913, R.string.cf_filter_worlds),
+    QuickClassOption(6929, R.string.cf_filter_textures),
+    QuickClassOption(6925, R.string.cf_filter_skins),
+    QuickClassOption(6940, R.string.cf_filter_scripts)
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,9 +73,8 @@ fun CurseForgeBrowseScreen(
     onContentClick: (Int) -> Unit,
     onBack: (() -> Unit)? = null
 ) {
-    val uiState by viewModel.uiState.collectAsState()
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var searchText by remember { mutableStateOf(uiState.query) }
-    var sortMenuOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(searchText) {
         kotlinx.coroutines.delay(350)
@@ -84,12 +91,24 @@ fun CurseForgeBrowseScreen(
         }
     }
 
-    val sortLabel = when (uiState.sortField) {
-        SORT_POPULARITY -> "Popularity"
-        SORT_TOTAL_DOWNLOADS -> "Downloads"
-        SORT_LAST_UPDATED -> "Recently Updated"
-        SORT_NAME -> "Name"
-        else -> "Sort"
+    val sortPopularityLabel = stringResource(R.string.cf_sort_popularity)
+    val sortDownloadsLabel = stringResource(R.string.cf_sort_downloads)
+    val sortUpdatedLabel = stringResource(R.string.cf_sort_updated)
+    val sortNameLabel = stringResource(R.string.cf_sort_name)
+    val sortDefaultLabel = stringResource(R.string.cf_sort_default)
+
+    val sortOptions = remember {
+        listOf(SORT_POPULARITY, SORT_TOTAL_DOWNLOADS, SORT_LAST_UPDATED, SORT_NAME)
+    }
+
+    val sortLabelFor: (String) -> String = { field ->
+        when (field) {
+            SORT_POPULARITY -> sortPopularityLabel
+            SORT_TOTAL_DOWNLOADS -> sortDownloadsLabel
+            SORT_LAST_UPDATED -> sortUpdatedLabel
+            SORT_NAME -> sortNameLabel
+            else -> sortDefaultLabel
+        }
     }
 
     val activeFilterCount = uiState.categoryIds.size + uiState.gameVersions.size + (if (uiState.classId > 0) 1 else 0)
@@ -104,15 +123,16 @@ fun CurseForgeBrowseScreen(
                 title = {
                     Column {
                         Text(
-                            text = "CurseForge",
+                            text = stringResource(R.string.cf_title),
                             style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Browse & Install Bedrock Content",
+                            text = stringResource(R.string.cf_subtitle),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 },
@@ -121,66 +141,21 @@ fun CurseForgeBrowseScreen(
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.action_back),
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
                 },
                 actions = {
-                    Box {
-                        FilledTonalIconButton(
-                            onClick = { sortMenuOpen = true },
-                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                            )
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Sort,
-                                contentDescription = "Sort by $sortLabel",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = sortMenuOpen,
-                            onDismissRequest = { sortMenuOpen = false },
-                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            val sortOptions = listOf(
-                                SORT_POPULARITY to "Popularity",
-                                SORT_TOTAL_DOWNLOADS to "Downloads",
-                                SORT_LAST_UPDATED to "Recently Updated",
-                                SORT_NAME to "Name"
-                            )
-                            sortOptions.forEach { (field, label) ->
-                                val isSelected = uiState.sortField == field
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = label,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                        )
-                                    },
-                                    onClick = {
-                                        viewModel.setSort(field)
-                                        sortMenuOpen = false
-                                    },
-                                    leadingIcon = if (isSelected) {
-                                        {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    } else null
-                                )
-                            }
-                        }
-                    }
+                    AppSortMenuButton(
+                        options = sortOptions,
+                        selectedOption = uiState.sortField,
+                        optionLabel = sortLabelFor,
+                        onOptionSelected = { viewModel.setSort(it) },
+                        contentDescription = stringResource(R.string.cd_sort_by, sortLabelFor(uiState.sortField)),
+                        tonal = true
+                    )
 
                     Spacer(modifier = Modifier.width(6.dp))
 
@@ -193,6 +168,7 @@ fun CurseForgeBrowseScreen(
                                 ) {
                                     Text(
                                         text = activeFilterCount.toString(),
+                                        style = MaterialTheme.typography.labelSmall.tabular(),
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
@@ -207,13 +183,13 @@ fun CurseForgeBrowseScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Tune,
-                                contentDescription = "Filters",
+                                contentDescription = stringResource(R.string.cd_filters),
                                 tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(AppSpacing.sm))
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
@@ -235,72 +211,41 @@ fun CurseForgeBrowseScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .padding(horizontal = AppSpacing.lg, vertical = 6.dp)
                 ) {
-                    OutlinedTextField(
-                        value = searchText,
-                        onValueChange = { searchText = it },
-                        placeholder = {
-                            Text(
-                                "Search addons, maps, textures...",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        },
-                        trailingIcon = {
-                            if (searchText.isNotEmpty()) {
-                                IconButton(onClick = { searchText = "" }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Clear,
-                                        contentDescription = "Clear search",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.extraLarge,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                            cursorColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier.fillMaxWidth()
+                    AppSearchBar(
+                        query = searchText,
+                        onQueryChange = { searchText = it },
+                        placeholder = stringResource(R.string.cf_search_hint)
                     )
 
                     Spacer(modifier = Modifier.height(10.dp))
 
                     LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                        contentPadding = PaddingValues(horizontal = AppSpacing.xxs),
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        items(QUICK_CLASS_OPTIONS, key = { it.first }, contentType = { null }) { (id, label) ->
-                            val isSelected = uiState.classId == id
+                        items(
+                            items = QUICK_CLASS_OPTIONS,
+                            key = { it.id },
+                            contentType = { "quick_class_chip" }
+                        ) { option ->
+                            val isSelected = uiState.classId == option.id
                             FilterChip(
                                 selected = isSelected,
                                 onClick = {
                                     viewModel.applyFilters(
-                                        classId = id,
+                                        classId = option.id,
                                         categoryIds = uiState.categoryIds,
                                         gameVersions = uiState.gameVersions
                                     )
                                 },
                                 label = {
                                     Text(
-                                        text = label,
+                                        text = stringResource(option.labelRes),
+                                        style = MaterialTheme.typography.labelMedium,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     )
                                 },
@@ -309,7 +254,7 @@ fun CurseForgeBrowseScreen(
                                         Icon(
                                             imageVector = Icons.Default.Check,
                                             contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
+                                            modifier = Modifier.size(AppDimens.iconSm)
                                         )
                                     }
                                 } else null,
@@ -330,20 +275,24 @@ fun CurseForgeBrowseScreen(
                             )
                         }
 
-                        item(key = "more_filters") {
+                        item(key = "more_filters", contentType = "more_filters_chip") {
                             AssistChip(
                                 onClick = { viewModel.openFilterDialog() },
                                 label = {
                                     Text(
-                                        if (activeFilterCount > 0) "More ($activeFilterCount)" else "More Filters",
-                                        fontWeight = FontWeight.Medium
+                                        text = if (activeFilterCount > 0) {
+                                            stringResource(R.string.cf_more_filters_count, activeFilterCount)
+                                        } else {
+                                            stringResource(R.string.cf_more_filters)
+                                        },
+                                        style = MaterialTheme.typography.labelMedium.tabular()
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = Icons.Default.FilterList,
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(AppDimens.iconSm),
                                         tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 },
@@ -374,19 +323,17 @@ fun CurseForgeBrowseScreen(
                     .fillMaxWidth()
                     .weight(1f)
             ) {
-                if (uiState.isLoading && uiState.contents.isNotEmpty()) {
-                    LinearProgressIndicator(
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .align(Alignment.TopCenter)
-                    )
-                }
-
                 when {
-                    uiState.apiKeyMissing -> {
-                        ApiKeyMissingBanner(onRetry = { viewModel.retry() })
+                    uiState.apiKeyMissing || uiState.errorKind == CurseForgeErrorKind.API_KEY_MISSING -> {
+                        AppErrorState(
+                            icon = Icons.Default.KeyOff,
+                            title = stringResource(R.string.cf_error_api_key_title),
+                            message = stringResource(R.string.cf_error_api_key_body),
+                            retryLabel = stringResource(R.string.action_check_again),
+                            onRetry = { viewModel.retry() },
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            iconTint = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
                     }
 
                     uiState.isLoading && uiState.contents.isEmpty() -> {
@@ -394,63 +341,35 @@ fun CurseForgeBrowseScreen(
                     }
 
                     uiState.error != null && uiState.contents.isEmpty() -> {
-                        BrowseErrorView(
-                            error = uiState.error ?: "Unknown error",
+                        BrowseErrorStateContent(
+                            errorKind = uiState.errorKind,
+                            errorMessage = uiState.error.orEmpty(),
+                            retryAfterSeconds = uiState.retryAfterSeconds,
                             onRetry = { viewModel.retry() }
                         )
                     }
 
                     uiState.contents.isEmpty() -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(32.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
+                        AppEmptyState(
+                            icon = Icons.Default.SearchOff,
+                            title = stringResource(R.string.cf_empty_title),
+                            subtitle = stringResource(R.string.cf_empty_subtitle)
                         ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.size(80.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.SearchOff,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(40.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(20.dp))
-                            Text(
-                                text = "No content found",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "Try adjusting your search terms or clearing your filters.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                            Spacer(modifier = Modifier.height(20.dp))
                             FilledTonalButton(
                                 onClick = {
                                     searchText = ""
                                     viewModel.clearFilters()
                                 },
-                                shape = MaterialTheme.shapes.small
+                                shape = MaterialTheme.shapes.small,
+                                modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.FilterAltOff,
                                     contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(AppDimens.iconSm + 2.dp)
                                 )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text("Clear Filters", fontWeight = FontWeight.SemiBold)
+                                Spacer(modifier = Modifier.width(AppSpacing.sm))
+                                Text(stringResource(R.string.action_clear_filters), fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -458,13 +377,17 @@ fun CurseForgeBrowseScreen(
                     else -> {
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 175.dp),
-                            contentPadding = PaddingValues(16.dp),
+                            contentPadding = PaddingValues(AppSpacing.lg),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             state = gridScrollState,
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(uiState.contents, key = { it.id }, contentType = { null }) { content ->
+                            items(
+                                items = uiState.contents,
+                                key = { it.id },
+                                contentType = { "cf_content_card" }
+                            ) { content ->
                                 CurseForgeContentCard(
                                     content = content,
                                     onClick = { onContentClick(content.id) },
@@ -475,29 +398,51 @@ fun CurseForgeBrowseScreen(
                     }
                 }
 
+                // Progressive top loading indicator while switching pages/filters with existing results
+                if (uiState.isLoading && uiState.contents.isNotEmpty()) {
+                    LinearProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                    )
+                }
+
                 if (uiState.error != null && uiState.contents.isNotEmpty()) {
+                    val inlineMessage = if (uiState.errorKind == CurseForgeErrorKind.RATE_LIMITED) {
+                        stringResource(R.string.cf_error_rate_limit_body, uiState.retryAfterSeconds ?: 60)
+                    } else if (uiState.errorKind == CurseForgeErrorKind.NO_INTERNET) {
+                        stringResource(R.string.cf_error_offline_title)
+                    } else {
+                        uiState.error.orEmpty()
+                    }
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = MaterialTheme.shapes.medium,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp)
+                            .padding(AppSpacing.lg)
                             .align(Alignment.BottomCenter)
                     ) {
                         Row(
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(AppSpacing.md),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Default.ErrorOutline,
+                                imageVector = if (uiState.errorKind == CurseForgeErrorKind.NO_INTERNET) {
+                                    Icons.Default.WifiOff
+                                } else {
+                                    Icons.Default.ErrorOutline
+                                },
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(AppDimens.iconMd)
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(AppSpacing.sm))
                             Text(
-                                text = uiState.error ?: "",
+                                text = inlineMessage,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                                 style = MaterialTheme.typography.bodySmall,
                                 modifier = Modifier.weight(1f)
@@ -508,7 +453,7 @@ fun CurseForgeBrowseScreen(
                                     contentColor = MaterialTheme.colorScheme.onErrorContainer
                                 )
                             ) {
-                                Text("Retry", fontWeight = FontWeight.Bold)
+                                Text(stringResource(R.string.action_retry), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -544,18 +489,61 @@ fun CurseForgeBrowseScreen(
 }
 
 @Composable
+private fun BrowseErrorStateContent(
+    errorKind: CurseForgeErrorKind?,
+    errorMessage: String,
+    retryAfterSeconds: Int?,
+    onRetry: () -> Unit
+) {
+    when (errorKind) {
+        CurseForgeErrorKind.NO_INTERNET -> AppErrorState(
+            icon = Icons.Default.WifiOff,
+            title = stringResource(R.string.cf_error_offline_title),
+            message = stringResource(R.string.cf_error_offline_body),
+            retryLabel = stringResource(R.string.action_retry),
+            onRetry = onRetry
+        )
+        CurseForgeErrorKind.RATE_LIMITED -> AppErrorState(
+            icon = Icons.Default.HourglassTop,
+            title = stringResource(R.string.cf_error_rate_limit_title),
+            message = stringResource(R.string.cf_error_rate_limit_body, retryAfterSeconds ?: 60),
+            retryLabel = stringResource(R.string.action_try_again),
+            onRetry = onRetry,
+            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            iconTint = MaterialTheme.colorScheme.onTertiaryContainer
+        )
+        CurseForgeErrorKind.AUTH_REJECTED -> AppErrorState(
+            icon = Icons.Default.KeyOff,
+            title = stringResource(R.string.cf_error_auth_title),
+            message = errorMessage,
+            retryLabel = stringResource(R.string.action_try_again),
+            onRetry = onRetry
+        )
+        else -> AppErrorState(
+            icon = Icons.Default.CloudOff,
+            title = stringResource(R.string.cf_error_connect_title),
+            message = errorMessage,
+            retryLabel = stringResource(R.string.action_try_again),
+            onRetry = onRetry
+        )
+    }
+}
+
+@Composable
 fun CurseForgeContentCard(
     content: Content,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isAmoled = LocalIsAmoledBlack.current
-    val amoledBorder = amoledSurfaceBorder()
+    val amoledBorder = amoledSurfaceBorder(subtle = true)
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
 
     ElevatedCard(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+            containerColor = scheme.surfaceContainerLow
         ),
         elevation = CardDefaults.elevatedCardElevation(
             defaultElevation = if (isAmoled) 0.dp else 1.dp,
@@ -576,13 +564,14 @@ fun CurseForgeContentCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(130.dp)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                        .background(scheme.surfaceContainerHigh),
                     contentAlignment = Alignment.Center
                 ) {
                     if (content.logo?.thumbnailUrl != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
+                            model = ImageRequest.Builder(context)
                                 .data(content.logo.thumbnailUrl)
+                                .size(380, 280)
                                 .crossfade(true)
                                 .build(),
                             contentDescription = content.name,
@@ -593,7 +582,7 @@ fun CurseForgeContentCard(
                         Icon(
                             imageVector = Icons.Default.Extension,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f),
+                            tint = scheme.primary.copy(alpha = 0.6f),
                             modifier = Modifier.size(44.dp)
                         )
                     }
@@ -605,7 +594,7 @@ fun CurseForgeContentCard(
                                 Brush.verticalGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        Color.Black.copy(alpha = 0.55f)
+                                        Color.Black.copy(alpha = 0.52f)
                                     ),
                                     startY = 60f
                                 )
@@ -619,13 +608,14 @@ fun CurseForgeContentCard(
                             color = Color.Black.copy(alpha = 0.72f),
                             modifier = Modifier
                                 .align(Alignment.TopStart)
-                                .padding(8.dp)
+                                .padding(AppSpacing.sm)
                         ) {
                             Text(
                                 text = firstCategory,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -635,39 +625,37 @@ fun CurseForgeContentCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp)
+                        .padding(AppSpacing.md)
                 ) {
                     Text(
-                        text = content.name ?: "Unknown Mod",
+                        text = content.name ?: stringResource(R.string.cf_unknown_mod),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = scheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
 
-                    Spacer(modifier = Modifier.height(2.dp))
+                    Spacer(modifier = Modifier.height(AppSpacing.xxs))
 
-                    val authorName = content.authorsSafe.firstOrNull()?.name ?: "Unknown"
+                    val authorName = content.authorsSafe.firstOrNull()?.name ?: stringResource(R.string.cf_unknown_author)
                     Text(
-                        text = "by $authorName",
+                        text = stringResource(R.string.cf_by_author, authorName),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
 
                     content.summary?.let { summary ->
                         if (summary.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(AppSpacing.xs))
                             Text(
                                 text = summary,
                                 style = MaterialTheme.typography.bodySmall,
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                color = scheme.onSurfaceVariant.copy(alpha = 0.85f),
                                 maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                lineHeight = 15.sp
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -681,37 +669,37 @@ fun CurseForgeContentCard(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Download,
-                                contentDescription = "Downloads",
-                                tint = MaterialTheme.colorScheme.primary,
+                                contentDescription = stringResource(R.string.cd_downloads),
+                                tint = scheme.primary,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = formatDownloadCount(content.downloadCount),
-                                fontSize = 11.sp,
+                                style = MaterialTheme.typography.labelSmall.tabular(),
                                 fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = scheme.onSurfaceVariant
                             )
                         }
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ThumbUp,
-                                contentDescription = "Likes",
-                                tint = MaterialTheme.colorScheme.tertiary,
+                                contentDescription = stringResource(R.string.cd_likes),
+                                tint = scheme.tertiary,
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
                                 text = formatDownloadCount(content.thumbsUpCount),
-                                fontSize = 11.sp,
+                                style = MaterialTheme.typography.labelSmall.tabular(),
                                 fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = scheme.onSurfaceVariant
                             )
                         }
 
@@ -721,8 +709,10 @@ fun CurseForgeContentCard(
                             }
                             Text(
                                 text = shortDate,
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                style = MaterialTheme.typography.labelSmall.tabular(),
+                                fontWeight = FontWeight.Normal,
+                                color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                maxLines = 1
                             )
                         }
                     }
@@ -751,7 +741,7 @@ fun PaginationFooter(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
+                    .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.sm),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -759,20 +749,21 @@ fun PaginationFooter(
                     onClick = onPrev,
                     enabled = currentPage > 0 && !isLoading,
                     shape = MaterialTheme.shapes.small,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = 6.dp),
+                    modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                 ) {
                     Icon(
                         imageVector = Icons.Default.ChevronLeft,
-                        contentDescription = "Previous page",
-                        modifier = Modifier.size(18.dp)
+                        contentDescription = stringResource(R.string.cd_previous_page),
+                        modifier = Modifier.size(AppDimens.iconSm + 2.dp)
                     )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Previous", fontSize = 12.sp)
+                    Spacer(modifier = Modifier.width(AppSpacing.xs))
+                    Text(stringResource(R.string.action_previous), style = MaterialTheme.typography.labelMedium)
                 }
 
                 Text(
-                    text = "Page ${currentPage + 1} of $totalPages",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = stringResource(R.string.cf_page_indicator, currentPage + 1, totalPages),
+                    style = MaterialTheme.typography.bodyMedium.tabular(),
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -781,127 +772,18 @@ fun PaginationFooter(
                     onClick = onNext,
                     enabled = currentPage < totalPages - 1 && !isLoading,
                     shape = MaterialTheme.shapes.small,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = 6.dp),
+                    modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                 ) {
-                    Text("Next", fontSize = 12.sp)
-                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(stringResource(R.string.action_next), style = MaterialTheme.typography.labelMedium)
+                    Spacer(modifier = Modifier.width(AppSpacing.xs))
                     Icon(
                         imageVector = Icons.Default.ChevronRight,
-                        contentDescription = "Next page",
-                        modifier = Modifier.size(18.dp)
+                        contentDescription = stringResource(R.string.cd_next_page),
+                        modifier = Modifier.size(AppDimens.iconSm + 2.dp)
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-fun BrowseErrorView(error: String, onRetry: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.errorContainer,
-            modifier = Modifier.size(72.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.CloudOff,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(18.dp))
-        Text(
-            text = "Unable to connect",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = error,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        Button(
-            onClick = onRetry,
-            shape = MaterialTheme.shapes.small,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            )
-        ) {
-            Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("Try Again", fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-@Composable
-fun ApiKeyMissingBanner(onRetry: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(32.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.tertiaryContainer,
-            modifier = Modifier.size(72.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Default.KeyOff,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(18.dp))
-        Text(
-            text = "CurseForge API Key Required",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Add your CurseForge API key to local.properties:\ncurseforge.api_key=YOUR_KEY",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        Button(
-            onClick = onRetry,
-            shape = MaterialTheme.shapes.small,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary
-            )
-        ) {
-            Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Check Again", fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -940,10 +822,11 @@ fun FilterBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 32.dp)
+                .navigationBarsPadding()
+                .padding(horizontal = AppSpacing.xl)
+                .padding(bottom = AppSpacing.xl)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(AppSpacing.lg)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -951,9 +834,8 @@ fun FilterBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Filter Content",
+                    text = stringResource(R.string.cf_filter_sheet_title),
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
 
@@ -965,33 +847,37 @@ fun FilterBottomSheet(
                         onClear()
                     }
                 ) {
-                    Text("Reset All", color = MaterialTheme.colorScheme.primary)
+                    Text(stringResource(R.string.action_reset_all), color = MaterialTheme.colorScheme.primary)
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
                 Text(
-                    text = "Content Type",
+                    text = stringResource(R.string.cf_filter_content_type),
                     style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                 ) {
-                    QUICK_CLASS_OPTIONS.forEach { (id, label) ->
-                        val isSelected = localClassId == id
+                    QUICK_CLASS_OPTIONS.forEach { option ->
+                        val isSelected = localClassId == option.id
                         FilterChip(
                             selected = isSelected,
-                            onClick = { localClassId = id },
-                            label = { Text(label, fontSize = 12.sp) },
+                            onClick = { localClassId = option.id },
+                            label = {
+                                Text(
+                                    text = stringResource(option.labelRes),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            },
                             leadingIcon = if (isSelected) {
                                 {
                                     Icon(
                                         imageVector = Icons.Default.Check,
                                         contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(AppDimens.iconSm)
                                     )
                                 }
                             } else null,
@@ -1009,17 +895,16 @@ fun FilterBottomSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             if (gameVersions.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
                     Text(
-                        text = "Minecraft Version",
+                        text = stringResource(R.string.cf_filter_mc_version),
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
 
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                     ) {
                         displayedVersions.forEach { version ->
                             val isSelected = localGameVersions.contains(version)
@@ -1032,7 +917,12 @@ fun FilterBottomSheet(
                                         localGameVersions + version
                                     }
                                 },
-                                label = { Text(version, fontSize = 11.sp) },
+                                label = {
+                                    Text(
+                                        text = version,
+                                        style = MaterialTheme.typography.labelSmall.tabular()
+                                    )
+                                },
                                 leadingIcon = if (isSelected) {
                                     {
                                         Icon(
@@ -1058,8 +948,8 @@ fun FilterBottomSheet(
                             contentPadding = PaddingValues(0.dp)
                         ) {
                             Text(
-                                "Show all versions (${gameVersions.size})",
-                                fontSize = 12.sp,
+                                text = stringResource(R.string.cf_show_all_versions, gameVersions.size),
+                                style = MaterialTheme.typography.labelMedium.tabular(),
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
@@ -1070,17 +960,16 @@ fun FilterBottomSheet(
             }
 
             if (filteredCategories.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)) {
                     Text(
-                        text = "Categories",
+                        text = stringResource(R.string.cf_filter_categories),
                         style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.primary
                     )
 
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                     ) {
                         filteredCategories.take(30).forEach { category ->
                             category.name?.let { name ->
@@ -1094,7 +983,12 @@ fun FilterBottomSheet(
                                             localCategoryIds + category.id
                                         }
                                     },
-                                    label = { Text(name, fontSize = 11.sp) },
+                                    label = {
+                                        Text(
+                                            text = name,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    },
                                     leadingIcon = if (isSelected) {
                                         {
                                             Icon(
@@ -1117,20 +1011,20 @@ fun FilterBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(AppSpacing.sm))
 
             Button(
                 onClick = { onApply(localClassId, localCategoryIds, localGameVersions) },
                 shape = MaterialTheme.shapes.medium,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp),
+                    .heightIn(min = AppDimens.minTouchTarget),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 )
             ) {
-                Text("Apply Filters", fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.action_apply_filters), style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -1149,16 +1043,20 @@ private fun CurseForgeSkeleton() {
     val brush = rememberShimmerBrush()
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 175.dp),
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(AppSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         modifier = Modifier.fillMaxSize()
     ) {
-        items(6) { _ ->
+        items(
+            count = 6,
+            key = { "cf_skeleton_$it" },
+            contentType = { "cf_skeleton" }
+        ) {
             Surface(
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 shape = MaterialTheme.shapes.medium,
-                border = amoledSurfaceBorder(),
+                border = amoledSurfaceBorder(subtle = true),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
@@ -1172,7 +1070,7 @@ private fun CurseForgeSkeleton() {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
+                            .padding(AppSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         ShimmerBox(

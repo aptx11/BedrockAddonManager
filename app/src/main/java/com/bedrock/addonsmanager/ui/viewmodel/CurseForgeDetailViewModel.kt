@@ -2,6 +2,7 @@ package com.bedrock.addonsmanager.ui.viewmodel
 
 import android.app.Application
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.bedrock.addonsmanager.core.curseforge.CurseForgeRepository
@@ -30,6 +31,7 @@ class CurseForgeDetailViewModel(application: Application) : AndroidViewModel(app
         storagePaths = StoragePaths(application)
     )
 
+    @Immutable
     data class UiState(
         val content: Content? = null,
         val descriptionHtml: String? = null,
