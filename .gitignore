@@ -28,6 +28,5 @@ captures/
 .DS_Store
 Thumbs.db
 
-# Local tools / temporary scripts
+# Local tools
 .claude/
-fix_api_key*.py
