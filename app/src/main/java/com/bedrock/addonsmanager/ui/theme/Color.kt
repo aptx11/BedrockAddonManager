@@ -438,3 +438,47 @@ enum class ThemeMode(val displayName: String) {
     LIGHT("Light"),
     DARK("Dark")
 }
+
+/** Color style palette mode (inspired by Morphe) */
+enum class ColorStyle(val displayName: String) {
+    PRESET("Preset"),
+    MATERIAL_YOU("Material You"),
+    MONOCHROME("Monochrome")
+}
+
+/** Card surface coloring mode */
+enum class CardColorStyle(val displayName: String) {
+    DEFAULT("Default"),
+    ACCENT("Accent"),
+    GRADIENT("Gradient"),
+    SOLID("Solid")
+}
+
+/** Navigation bar & panel glass effect style */
+enum class GlassStyle(val displayName: String) {
+    SOLID("Solid"),
+    FROSTED("Frosted"),
+    LIQUID("Liquid")
+}
+
+/** Animated background patterns rendered behind app screens */
+enum class BackgroundAnimation(val displayName: String) {
+    NONE("None"),
+    CIRCLES("Circles"),
+    RINGS("Rings"),
+    MESH("Mesh"),
+    SPACE("Space"),
+    SHAPES("Shapes"),
+    SNOW("Snow"),
+    GRID("Grid"),
+    PARTICLES("Particles"),
+    LAVA_LAMP("Lava lamp"),
+    RANDOM("Random")
+}
+
+/** Rotation cadence when [BackgroundAnimation.RANDOM] is selected */
+enum class RandomAnimationCadence(val displayName: String) {
+    ON_LAUNCH("On launch"),
+    DAILY("Daily"),
+    EVERY_3_DAYS("Every 3 days")
+}

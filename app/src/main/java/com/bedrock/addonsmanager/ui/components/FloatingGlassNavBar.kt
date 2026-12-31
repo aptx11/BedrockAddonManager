@@ -46,6 +46,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.bedrock.addonsmanager.ui.theme.GlassStyle
+import com.bedrock.addonsmanager.ui.theme.LocalBlurIntensity
+import com.bedrock.addonsmanager.ui.theme.LocalGlassStyle
 import com.bedrock.addonsmanager.ui.theme.LocalHighContrast
 import com.bedrock.addonsmanager.ui.theme.LocalIsAmoledBlack
 
@@ -59,9 +62,8 @@ data class GlassNavItem(
 )
 
 /**
- * Floating pill-shaped navigation bar with a frosted glass appearance:
- * translucent surface, subtle vertical specular highlight, crisp hairline border,
- * and smooth spring-animated active pill indicator.
+ * Floating pill-shaped navigation bar supporting both [GlassStyle.FROSTED] and
+ * [GlassStyle.LIQUID] modes with configurable [LocalBlurIntensity].
  *
  * When [isCompact] is true (e.g., while scrolling down with "Always show navigation bar" off),
  * the bar smoothly shrinks into a compact icon-only pill.
@@ -76,37 +78,60 @@ fun FloatingGlassNavBar(
     val isDark = scheme.surface.luminance() < 0.5f
     val isAmoled = LocalIsAmoledBlack.current
     val isHighContrast = LocalHighContrast.current
+    val glassStyle = LocalGlassStyle.current
+    val blurIntensity = LocalBlurIntensity.current
 
+    val isLiquid = glassStyle == GlassStyle.LIQUID
     val pillShape = RoundedCornerShape(percent = 50)
 
-    val containerBaseColor = when {
-        isAmoled && isHighContrast -> Color(0xFF0A0A0D).copy(alpha = 0.88f)
-        isAmoled -> Color(0xFF0E0E12).copy(alpha = 0.78f)
-        isDark -> scheme.surfaceContainerHigh.copy(alpha = 0.76f)
-        else -> scheme.surfaceContainerLowest.copy(alpha = 0.80f)
+    // Higher blur intensity increases translucency feel slightly while keeping labels crisp
+    val baseAlpha = when {
+        isLiquid && isDark -> (0.80f - blurIntensity * 0.22f).coerceIn(0.55f, 0.85f)
+        isLiquid -> (0.84f - blurIntensity * 0.20f).coerceIn(0.60f, 0.88f)
+        isAmoled && isHighContrast -> 0.88f
+        isAmoled -> (0.86f - blurIntensity * 0.16f).coerceIn(0.68f, 0.90f)
+        isDark -> (0.86f - blurIntensity * 0.18f).coerceIn(0.64f, 0.90f)
+        else -> (0.90f - blurIntensity * 0.16f).coerceIn(0.70f, 0.92f)
     }
 
-    val glassSheenBrush = remember(isDark, isAmoled, isHighContrast) {
-        val topHighlight = if (isDark) {
-            Color.White.copy(alpha = if (isHighContrast) 0.14f else 0.10f)
+    val containerBaseColor = when {
+        isAmoled && isHighContrast -> Color(0xFF0A0A0D).copy(alpha = baseAlpha)
+        isAmoled -> Color(0xFF0E0E12).copy(alpha = baseAlpha)
+        isDark -> scheme.surfaceContainerHigh.copy(alpha = baseAlpha)
+        else -> scheme.surfaceContainerLowest.copy(alpha = baseAlpha)
+    }
+
+    val glassSheenBrush = remember(isDark, isAmoled, isHighContrast, isLiquid, blurIntensity, scheme.primary) {
+        val topHighlightAlpha = when {
+            isLiquid && isDark -> 0.16f + blurIntensity * 0.12f
+            isLiquid -> 0.72f + blurIntensity * 0.15f
+            isDark && isHighContrast -> 0.14f
+            isDark -> 0.10f
+            else -> 0.65f
+        }.coerceIn(0f, 0.92f)
+
+        val topHighlight = Color.White.copy(alpha = topHighlightAlpha)
+        val midRefraction = if (isLiquid) {
+            scheme.primary.copy(alpha = if (isDark) 0.08f else 0.06f)
         } else {
-            Color.White.copy(alpha = 0.65f)
+            Color.Transparent
         }
         val bottomTint = if (isDark) {
             Color.Black.copy(alpha = if (isAmoled) 0.28f else 0.14f)
         } else {
-            scheme.primary.copy(alpha = 0.04f)
+            scheme.primary.copy(alpha = 0.05f)
         }
-        Brush.verticalGradient(listOf(topHighlight, Color.Transparent, bottomTint))
+        Brush.verticalGradient(listOf(topHighlight, midRefraction, bottomTint))
     }
 
-    val borderBrush = remember(isDark, isHighContrast, scheme.outline, scheme.outlineVariant) {
+    val borderBrush = remember(isDark, isHighContrast, isLiquid, scheme.outline, scheme.outlineVariant, scheme.primary) {
         val topEdge = if (isDark) {
-            Color.White.copy(alpha = if (isHighContrast) 0.42f else 0.24f)
+            Color.White.copy(alpha = if (isLiquid) 0.48f else if (isHighContrast) 0.42f else 0.24f)
         } else {
-            Color.White.copy(alpha = 0.90f)
+            Color.White.copy(alpha = if (isLiquid) 0.96f else 0.90f)
         }
         val bottomEdge = when {
+            isLiquid && isDark -> scheme.primary.copy(alpha = 0.34f)
             isHighContrast -> scheme.outline.copy(alpha = 0.85f)
             isDark -> scheme.outlineVariant.copy(alpha = 0.55f)
             else -> scheme.outlineVariant.copy(alpha = 0.60f)
@@ -138,14 +163,14 @@ fun FloatingGlassNavBar(
                 .fillMaxWidth()
                 .height(barHeight)
                 .shadow(
-                    elevation = if (isAmoled) 8.dp else 14.dp,
+                    elevation = if (isLiquid) 18.dp else if (isAmoled) 8.dp else 14.dp,
                     shape = pillShape,
-                    ambientColor = Color.Black.copy(alpha = 0.35f),
+                    ambientColor = if (isLiquid) scheme.primary.copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.35f),
                     spotColor = Color.Black.copy(alpha = 0.45f)
                 ),
             shape = pillShape,
             color = containerBaseColor,
-            border = BorderStroke(1.dp, borderBrush)
+            border = BorderStroke(if (isLiquid) 1.25.dp else 1.dp, borderBrush)
         ) {
             Box(
                 modifier = Modifier
@@ -163,6 +188,7 @@ fun FloatingGlassNavBar(
                         FloatingGlassNavBarItem(
                             item = item,
                             isCompact = isCompact,
+                            isLiquid = isLiquid,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -176,6 +202,7 @@ fun FloatingGlassNavBar(
 private fun FloatingGlassNavBarItem(
     item: GlassNavItem,
     isCompact: Boolean,
+    isLiquid: Boolean,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -183,8 +210,11 @@ private fun FloatingGlassNavBarItem(
 
     val indicatorColor by animateColorAsState(
         targetValue = if (item.selected) {
-            if (isDark) scheme.primaryContainer.copy(alpha = 0.85f)
-            else scheme.primaryContainer
+            when {
+                isLiquid && isDark -> scheme.primaryContainer.copy(alpha = 0.90f)
+                isDark -> scheme.primaryContainer.copy(alpha = 0.85f)
+                else -> scheme.primaryContainer
+            }
         } else Color.Transparent,
         animationSpec = tween(durationMillis = 200),
         label = "glassNavIndicatorColor"

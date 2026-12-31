@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -416,16 +417,32 @@ fun WorldCard(
     val density = LocalListDensity.current
     val isCompact = density == ListDensity.COMPACT
     val amoledBorder = amoledSurfaceBorder(subtle = true)
+    val cardColorStyle = LocalCardColorStyle.current
     val scheme = MaterialTheme.colorScheme
     val context = LocalContext.current
+
+    val cardContainerColor = when (cardColorStyle) {
+        CardColorStyle.DEFAULT -> scheme.surfaceContainerLow
+        CardColorStyle.ACCENT -> scheme.primaryContainer.copy(alpha = 0.36f)
+        CardColorStyle.GRADIENT -> Color.Transparent
+        CardColorStyle.SOLID -> scheme.surfaceContainerHighest
+    }
+    val cardGradientBrush = if (cardColorStyle == CardColorStyle.GRADIENT) {
+        Brush.horizontalGradient(
+            listOf(
+                scheme.primaryContainer.copy(alpha = 0.42f),
+                scheme.tertiaryContainer.copy(alpha = 0.32f)
+            )
+        )
+    } else null
 
     ElevatedCard(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.elevatedCardColors(
-            containerColor = scheme.surfaceContainerLow
+            containerColor = cardContainerColor
         ),
         elevation = CardDefaults.elevatedCardElevation(
-            defaultElevation = if (LocalIsAmoledBlack.current) 0.dp else 1.dp,
+            defaultElevation = if (LocalIsAmoledBlack.current || cardColorStyle == CardColorStyle.GRADIENT) 0.dp else 1.dp,
             pressedElevation = 3.dp
         ),
         modifier = modifier
@@ -437,7 +454,10 @@ fun WorldCard(
         Surface(
             color = Color.Transparent,
             shape = MaterialTheme.shapes.medium,
-            border = amoledBorder
+            border = amoledBorder,
+            modifier = if (cardGradientBrush != null) {
+                Modifier.background(cardGradientBrush)
+            } else Modifier
         ) {
             Row(
                 modifier = Modifier

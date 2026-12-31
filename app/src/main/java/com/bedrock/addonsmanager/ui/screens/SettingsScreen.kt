@@ -3,9 +3,12 @@ package com.bedrock.addonsmanager.ui.screens
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -24,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -44,6 +49,7 @@ import com.bedrock.addonsmanager.ui.components.openAllFilesAccessSettings
 import com.bedrock.addonsmanager.ui.theme.*
 import com.bedrock.addonsmanager.ui.viewmodel.MainViewModel
 import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -59,8 +65,13 @@ fun SettingsScreen(
     val coroutineScope = rememberCoroutineScope()
     val showScrollTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 1 } }
 
+    val context = LocalContext.current
     var showCustomColorPicker by remember { mutableStateOf(false) }
+    var showBgAnimationSheet by remember { mutableStateOf(false) }
+    var showAppIconSheet by remember { mutableStateOf(false) }
+    var currentAppIcon by remember { mutableStateOf(AppIconManager.getCurrentIcon(context)) }
 
+    val hasAnimatedBg = settings.backgroundAnimation != BackgroundAnimation.NONE
     val bottomContentPadding = if (LocalGlassNavBar.current) 108.dp else AppSpacing.xxl
 
     Scaffold(
@@ -80,12 +91,14 @@ fun SettingsScreen(
                 },
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.largeTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                    containerColor = if (hasAnimatedBg) Color.Transparent else MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer.copy(
+                        alpha = if (hasAnimatedBg) 0.90f else 1f
+                    )
                 )
             )
         },
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = if (hasAnimatedBg) Color.Transparent else MaterialTheme.colorScheme.background,
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
     ) { innerPadding ->
         Box(
@@ -100,7 +113,61 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)
             ) {
                 item(key = "preview", contentType = "preview") {
-                    LivePreviewCard(useGlassNavBar = settings.glassNavBar)
+                    LivePreviewCard(
+                        cardColorStyle = settings.cardColorStyle,
+                        glassStyle = settings.glassStyle
+                    )
+                }
+
+                // Group 0: Display (Morphe-inspired)
+                item(key = "header_display", contentType = "header") {
+                    SettingsSectionHeader(
+                        icon = Icons.Default.DisplaySettings,
+                        title = stringResource(R.string.settings_section_display)
+                    )
+                }
+
+                item(key = "group_display", contentType = "group") {
+                    SettingsGroupCard {
+                        SettingsSliderItem(
+                            title = stringResource(R.string.settings_interface_scale),
+                            valueLabel = "${(settings.interfaceScale * 100).roundToInt()}%",
+                            value = settings.interfaceScale,
+                            valueRange = 0.85f..1.25f,
+                            steps = 7,
+                            onValueChange = { themeViewModel.setInterfaceScale(it) }
+                        )
+                        SettingsGroupDivider()
+                        ListItem(
+                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                            leadingContent = {
+                                AppIconPreviewBadge(option = currentAppIcon, sizeDp = 40)
+                            },
+                            headlineContent = {
+                                Text(
+                                    text = stringResource(R.string.settings_app_icon),
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    text = currentAppIcon.displayName,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            trailingContent = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            modifier = Modifier
+                                .clickable { showAppIconSheet = true }
+                                .padding(horizontal = 4.dp)
+                        )
+                    }
                 }
 
                 // Group 1: Theme & Colors
@@ -113,51 +180,97 @@ fun SettingsScreen(
 
                 item(key = "group_theme", contentType = "group") {
                     SettingsGroupCard {
-                        SettingsListItem(
-                            headlineText = stringResource(R.string.settings_theme_mode),
-                            supportingText = settings.themeMode.displayName,
-                            leadingIcon = Icons.Default.DarkMode,
-                            trailingContent = {
-                                SingleChoiceSegmentedButtonRow {
-                                    ThemeMode.entries.forEachIndexed { index, mode ->
-                                        SegmentedButton(
-                                            selected = settings.themeMode == mode,
-                                            onClick = { themeViewModel.setThemeMode(mode) },
-                                            shape = SegmentedButtonDefaults.itemShape(
-                                                index = index,
-                                                count = ThemeMode.entries.size
-                                            ),
-                                            label = {
-                                                Text(
-                                                    text = stringResource(
-                                                        when (mode) {
-                                                            ThemeMode.SYSTEM -> R.string.settings_mode_auto
-                                                            ThemeMode.LIGHT -> R.string.settings_mode_light
-                                                            ThemeMode.DARK -> R.string.settings_mode_dark
-                                                        }
-                                                    ),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        )
-                                    }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_theme_mode),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                ThemeMode.entries.forEachIndexed { index, mode ->
+                                    SegmentedButton(
+                                        selected = settings.themeMode == mode,
+                                        onClick = { themeViewModel.setThemeMode(mode) },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = index,
+                                            count = ThemeMode.entries.size
+                                        ),
+                                        icon = {
+                                            Icon(
+                                                imageVector = when (mode) {
+                                                    ThemeMode.SYSTEM -> Icons.Default.Smartphone
+                                                    ThemeMode.LIGHT -> Icons.Default.LightMode
+                                                    ThemeMode.DARK -> Icons.Default.DarkMode
+                                                },
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(
+                                                    when (mode) {
+                                                        ThemeMode.SYSTEM -> R.string.settings_mode_auto
+                                                        ThemeMode.LIGHT -> R.string.settings_mode_light
+                                                        ThemeMode.DARK -> R.string.settings_mode_dark
+                                                    }
+                                                ),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    )
                                 }
                             }
-                        )
 
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            SettingsGroupDivider()
-                            SettingsSwitchItem(
-                                headlineText = stringResource(R.string.settings_dynamic_color),
-                                supportingText = stringResource(R.string.settings_dynamic_color_sub),
-                                leadingIcon = Icons.Default.AutoAwesome,
-                                checked = settings.dynamicColor,
-                                onCheckedChange = { themeViewModel.setDynamicColor(it) }
+                            Text(
+                                text = stringResource(R.string.settings_color_style),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(top = 4.dp)
                             )
+                            val availableColorStyles = remember {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    ColorStyle.entries
+                                } else {
+                                    listOf(ColorStyle.PRESET, ColorStyle.MONOCHROME)
+                                }
+                            }
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                availableColorStyles.forEachIndexed { index, style ->
+                                    SegmentedButton(
+                                        selected = settings.colorStyle == style,
+                                        onClick = { themeViewModel.setColorStyle(style) },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = index,
+                                            count = availableColorStyles.size
+                                        ),
+                                        label = {
+                                            Text(
+                                                text = stringResource(
+                                                    when (style) {
+                                                        ColorStyle.PRESET -> R.string.settings_color_style_preset
+                                                        ColorStyle.MATERIAL_YOU -> R.string.settings_color_style_dynamic
+                                                        ColorStyle.MONOCHROME -> R.string.settings_color_style_mono
+                                                    }
+                                                ),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    )
+                                }
+                            }
                         }
 
-                        if (!settings.dynamicColor) {
+                        if (settings.colorStyle == ColorStyle.PRESET) {
                             SettingsGroupDivider()
                             SettingsListItem(
                                 headlineText = stringResource(R.string.settings_accent_color),
@@ -173,10 +286,57 @@ fun SettingsScreen(
                                 onCustomColorClick = { showCustomColorPicker = true }
                             )
                         }
+
+                        SettingsGroupDivider()
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_card_colors),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                CardColorStyle.entries.forEachIndexed { index, style ->
+                                    SegmentedButton(
+                                        selected = settings.cardColorStyle == style,
+                                        onClick = { themeViewModel.setCardColorStyle(style) },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = index,
+                                            count = CardColorStyle.entries.size
+                                        ),
+                                        label = {
+                                            Text(
+                                                text = stringResource(
+                                                    when (style) {
+                                                        CardColorStyle.DEFAULT -> R.string.settings_card_default
+                                                        CardColorStyle.ACCENT -> R.string.settings_card_accent
+                                                        CardColorStyle.GRADIENT -> R.string.settings_card_gradient
+                                                        CardColorStyle.SOLID -> R.string.settings_card_solid
+                                                    }
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                            Text(
+                                text = stringResource(R.string.settings_card_colors_sub),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
-                // Group 2: AMOLED & Contrast (Shizuku-style appearance toggles)
+                // Group 2: AMOLED & Contrast (Shizuku-style)
                 item(key = "header_amoled", contentType = "header") {
                     SettingsSectionHeader(
                         icon = Icons.Default.Contrast,
@@ -217,26 +377,128 @@ fun SettingsScreen(
                     }
                 }
 
-                // Group 3: Navigation & Effects
-                item(key = "header_navigation", contentType = "header") {
+                // Group 3: Effects (Morphe-inspired)
+                item(key = "header_effects", contentType = "header") {
                     SettingsSectionHeader(
                         icon = Icons.Default.AutoAwesome,
+                        title = stringResource(R.string.settings_section_effects)
+                    )
+                }
+
+                item(key = "group_effects", contentType = "group") {
+                    SettingsGroupCard {
+                        SettingsSwitchItem(
+                            headlineText = stringResource(R.string.settings_outlines_title),
+                            supportingText = stringResource(R.string.settings_outlines_sub),
+                            leadingIcon = Icons.Default.BorderStyle,
+                            checked = settings.showOutlines,
+                            onCheckedChange = { themeViewModel.setShowOutlines(it) }
+                        )
+
+                        SettingsGroupDivider()
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = stringResource(R.string.settings_glass_style_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                GlassStyle.entries.forEachIndexed { index, style ->
+                                    SegmentedButton(
+                                        selected = settings.glassStyle == style,
+                                        onClick = { themeViewModel.setGlassStyle(style) },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = index,
+                                            count = GlassStyle.entries.size
+                                        ),
+                                        icon = {
+                                            Icon(
+                                                imageVector = when (style) {
+                                                    GlassStyle.SOLID -> Icons.Default.BlurOff
+                                                    GlassStyle.FROSTED -> Icons.Default.BlurOn
+                                                    GlassStyle.LIQUID -> Icons.Default.WaterDrop
+                                                },
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = stringResource(
+                                                    when (style) {
+                                                        GlassStyle.SOLID -> R.string.settings_glass_style_solid
+                                                        GlassStyle.FROSTED -> R.string.settings_glass_style_frosted
+                                                        GlassStyle.LIQUID -> R.string.settings_glass_style_liquid
+                                                    }
+                                                ),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                            Text(
+                                text = stringResource(R.string.settings_glass_style_sub),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        AnimatedVisibility(visible = settings.glassStyle != GlassStyle.SOLID) {
+                            Column {
+                                SettingsGroupDivider()
+                                SettingsSliderItem(
+                                    title = stringResource(R.string.settings_blur_title),
+                                    valueLabel = "${(settings.blurIntensity * 100).roundToInt()}%",
+                                    value = settings.blurIntensity,
+                                    valueRange = 0f..1f,
+                                    steps = 0,
+                                    onValueChange = { themeViewModel.setBlurIntensity(it) }
+                                )
+                            }
+                        }
+
+                        SettingsGroupDivider()
+
+                        val bgSummary = if (settings.backgroundAnimation == BackgroundAnimation.RANDOM) {
+                            "${settings.backgroundAnimation.displayName} • ${settings.randomAnimationCadence.displayName}"
+                        } else {
+                            settings.backgroundAnimation.displayName
+                        }
+                        SettingsListItem(
+                            headlineText = stringResource(R.string.settings_bg_animation_title),
+                            supportingText = bgSummary,
+                            leadingIcon = Icons.Default.Shuffle,
+                            onClick = { showBgAnimationSheet = true },
+                            trailingContent = {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        )
+                    }
+                }
+
+                // Group 4: Navigation & Layout
+                item(key = "header_navigation", contentType = "header") {
+                    SettingsSectionHeader(
+                        icon = Icons.Default.Navigation,
                         title = stringResource(R.string.settings_section_navigation)
                     )
                 }
 
                 item(key = "group_navigation", contentType = "group") {
                     SettingsGroupCard {
-                        SettingsSwitchItem(
-                            headlineText = stringResource(R.string.settings_glass_nav_title),
-                            supportingText = stringResource(R.string.settings_glass_nav_sub),
-                            leadingIcon = Icons.Default.BlurOn,
-                            checked = settings.glassNavBar,
-                            onCheckedChange = { themeViewModel.setGlassNavBar(it) }
-                        )
-
-                        SettingsGroupDivider()
-
                         SettingsSwitchItem(
                             headlineText = stringResource(R.string.settings_always_show_nav_title),
                             supportingText = stringResource(R.string.settings_always_show_nav_sub),
@@ -257,7 +519,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // Group 4: Layout & Shapes
+                // Group 5: Layout & Shapes
                 item(key = "header_layout", contentType = "header") {
                     SettingsSectionHeader(
                         icon = Icons.Default.Dashboard,
@@ -382,11 +644,391 @@ fun SettingsScreen(
             onDismiss = { showCustomColorPicker = false }
         )
     }
+
+    if (showBgAnimationSheet) {
+        BackgroundAnimationBottomSheet(
+            selectedAnimation = settings.backgroundAnimation,
+            selectedCadence = settings.randomAnimationCadence,
+            parallaxEnabled = settings.parallaxEnabled,
+            onSelectAnimation = { themeViewModel.setBackgroundAnimation(it) },
+            onSelectCadence = { themeViewModel.setRandomAnimationCadence(it) },
+            onToggleParallax = { themeViewModel.setParallaxEnabled(it) },
+            onDismiss = { showBgAnimationSheet = false }
+        )
+    }
+
+    if (showAppIconSheet) {
+        AppIconPickerBottomSheet(
+            selectedIcon = currentAppIcon,
+            onSelectIcon = { option ->
+                AppIconManager.applyIcon(context, option)
+                currentAppIcon = option
+                showAppIconSheet = false
+            },
+            onDismiss = { showAppIconSheet = false }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppIconPickerBottomSheet(
+    selectedIcon: AppIconOption,
+    onSelectIcon: (AppIconOption) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = scheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = stringResource(R.string.settings_app_icon),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.settings_app_icon_sheet_sub),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant
+            )
+
+            val rows = remember { AppIconOption.entries.chunked(3) }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEach { option ->
+                            val isSelected = option == selectedIcon
+                            Surface(
+                                onClick = { onSelectIcon(option) },
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainer,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(104.dp)
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(8.dp)
+                                ) {
+                                    AppIconPreviewBadge(option = option, sizeDp = 50)
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = option.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        repeat(3 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.settings_app_icon_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant
+            )
+
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = CircleShape
+            ) {
+                Text(stringResource(R.string.action_cancel), fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppIconPreviewBadge(
+    option: AppIconOption,
+    sizeDp: Int
+) {
+    Surface(
+        modifier = Modifier.size(sizeDp.dp),
+        shape = RoundedCornerShape((sizeDp * 0.28f).dp),
+        color = option.bgColor,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val scaleX = size.width / 108f
+            val scaleY = size.height / 108f
+            fun p(x: Float, y: Float) = androidx.compose.ui.geometry.Offset(x * scaleX, y * scaleY)
+
+            val topPath = Path().apply {
+                moveTo(p(54f, 26f).x, p(54f, 26f).y)
+                lineTo(p(78f, 40f).x, p(78f, 40f).y)
+                lineTo(p(54f, 54f).x, p(54f, 54f).y)
+                lineTo(p(30f, 40f).x, p(30f, 40f).y)
+                close()
+            }
+            val leftPath = Path().apply {
+                moveTo(p(30f, 40f).x, p(30f, 40f).y)
+                lineTo(p(54f, 54f).x, p(54f, 54f).y)
+                lineTo(p(54f, 82f).x, p(54f, 82f).y)
+                lineTo(p(30f, 68f).x, p(30f, 68f).y)
+                close()
+            }
+            val rightPath = Path().apply {
+                moveTo(p(54f, 54f).x, p(54f, 54f).y)
+                lineTo(p(78f, 40f).x, p(78f, 40f).y)
+                lineTo(p(78f, 68f).x, p(78f, 68f).y)
+                lineTo(p(54f, 82f).x, p(54f, 82f).y)
+                close()
+            }
+            drawPath(topPath, option.topColor)
+            drawPath(leftPath, option.leftColor)
+            drawPath(rightPath, option.rightColor)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BackgroundAnimationBottomSheet(
+    selectedAnimation: BackgroundAnimation,
+    selectedCadence: RandomAnimationCadence,
+    parallaxEnabled: Boolean,
+    onSelectAnimation: (BackgroundAnimation) -> Unit,
+    onSelectCadence: (RandomAnimationCadence) -> Unit,
+    onToggleParallax: (Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = scheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = stringResource(R.string.settings_bg_animation_title),
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = scheme.onSurface
+            )
+            Text(
+                text = stringResource(R.string.settings_bg_animation_sheet_sub),
+                style = MaterialTheme.typography.bodyMedium,
+                color = scheme.onSurfaceVariant
+            )
+
+            // 3-column grid of animation options (matching Morphe layout)
+            val rows = remember { BackgroundAnimation.entries.chunked(3) }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowItems.forEach { anim ->
+                            val isSelected = anim == selectedAnimation
+                            Surface(
+                                onClick = { onSelectAnimation(anim) },
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (isSelected) scheme.primaryContainer else scheme.surfaceContainer,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(74.dp)
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
+                                    modifier = Modifier.padding(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = animationIcon(anim),
+                                        contentDescription = null,
+                                        tint = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = anim.displayName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        repeat(3 - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = selectedAnimation == BackgroundAnimation.RANDOM) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    RandomAnimationCadence.entries.forEachIndexed { index, cadence ->
+                        SegmentedButton(
+                            selected = selectedCadence == cadence,
+                            onClick = { onSelectCadence(cadence) },
+                            shape = SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = RandomAnimationCadence.entries.size
+                            ),
+                            label = {
+                                Text(
+                                    text = cadence.displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = scheme.surfaceContainer,
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onToggleParallax(!parallaxEnabled) }
+            ) {
+                ListItem(
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    leadingContent = {
+                        Icon(
+                            imageVector = Icons.Default.ScreenRotation,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant
+                        )
+                    },
+                    headlineContent = {
+                        Text(
+                            text = stringResource(R.string.settings_parallax_title),
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                    },
+                    supportingContent = {
+                        Text(
+                            text = stringResource(R.string.settings_parallax_sub),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant
+                        )
+                    },
+                    trailingContent = {
+                        Switch(checked = parallaxEnabled, onCheckedChange = onToggleParallax)
+                    }
+                )
+            }
+
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = CircleShape
+            ) {
+                Text(stringResource(R.string.action_apply), fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+private fun animationIcon(animation: BackgroundAnimation): ImageVector = when (animation) {
+    BackgroundAnimation.NONE -> Icons.Default.VisibilityOff
+    BackgroundAnimation.CIRCLES -> Icons.Default.RadioButtonUnchecked
+    BackgroundAnimation.RINGS -> Icons.Default.Adjust
+    BackgroundAnimation.MESH -> Icons.Default.Tag
+    BackgroundAnimation.SPACE -> Icons.Default.AutoAwesome
+    BackgroundAnimation.SHAPES -> Icons.Default.Pentagon
+    BackgroundAnimation.SNOW -> Icons.Default.AcUnit
+    BackgroundAnimation.GRID -> Icons.Default.GridOn
+    BackgroundAnimation.PARTICLES -> Icons.Default.Grain
+    BackgroundAnimation.LAVA_LAMP -> Icons.Default.WaterDrop
+    BackgroundAnimation.RANDOM -> Icons.Default.Shuffle
+}
+
+@Composable
+private fun SettingsSliderItem(
+    title: String,
+    valueLabel: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChange: (Float) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = valueLabel,
+                style = MaterialTheme.typography.labelLarge.tabular(),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            steps = steps
+        )
+    }
 }
 
 /**
  * Grouped rounded container card with hairline border and crisp dividers,
- * inspired by modern Material 3 / Shizuku appearance settings.
+ * inspired by modern Material 3 / Shizuku / Morphe appearance settings.
  */
 @Composable
 private fun SettingsGroupCard(
@@ -395,10 +1037,12 @@ private fun SettingsGroupCard(
     val scheme = MaterialTheme.colorScheme
     val isAmoled = LocalIsAmoledBlack.current
     val isHighContrast = LocalHighContrast.current
-    val borderColor = when {
-        isHighContrast -> scheme.outline.copy(alpha = 0.85f)
-        isAmoled -> scheme.outlineVariant.copy(alpha = 0.8f)
-        else -> scheme.outlineVariant.copy(alpha = 0.45f)
+    val showOutlines = LocalShowOutlines.current
+    val borderStroke = when {
+        isHighContrast -> BorderStroke(1.25.dp, scheme.outline.copy(alpha = 0.85f))
+        !showOutlines -> null
+        isAmoled -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.8f))
+        else -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f))
     }
     Surface(
         modifier = Modifier
@@ -410,7 +1054,7 @@ private fun SettingsGroupCard(
         } else {
             scheme.surfaceContainer
         },
-        border = BorderStroke(if (isHighContrast) 1.25.dp else 1.dp, borderColor),
+        border = borderStroke,
         tonalElevation = if (isAmoled) 0.dp else 1.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
@@ -429,7 +1073,10 @@ private fun SettingsGroupDivider() {
 }
 
 @Composable
-private fun LivePreviewCard(useGlassNavBar: Boolean) {
+private fun LivePreviewCard(
+    cardColorStyle: CardColorStyle,
+    glassStyle: GlassStyle
+) {
     val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier
@@ -458,59 +1105,96 @@ private fun LivePreviewCard(useGlassNavBar: Boolean) {
                     color = scheme.onSurfaceVariant
                 )
                 StatusBadge(
-                    text = if (useGlassNavBar) "Glass Nav" else "Classic Nav",
+                    text = glassStyle.displayName,
                     containerColor = scheme.primaryContainer.copy(alpha = 0.55f),
                     contentColor = scheme.onPrimaryContainer,
                     borderColor = scheme.primary.copy(alpha = 0.35f)
                 )
             }
 
-            ElevatedCard(
-                modifier = Modifier.fillMaxWidth(),
+            val previewModifier = when (cardColorStyle) {
+                CardColorStyle.GRADIENT -> Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                scheme.primaryContainer.copy(alpha = 0.85f),
+                                scheme.tertiaryContainer.copy(alpha = 0.85f)
+                            )
+                        )
+                    )
+                CardColorStyle.ACCENT -> Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(scheme.primaryContainer.copy(alpha = 0.55f))
+                CardColorStyle.SOLID -> Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(scheme.primary.copy(alpha = 0.90f))
+                CardColorStyle.DEFAULT -> Modifier
+                    .fillMaxWidth()
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(scheme.surfaceContainerHigh)
+            }
+            val previewContentColor = if (cardColorStyle == CardColorStyle.SOLID) {
+                scheme.onPrimary
+            } else {
+                scheme.onSurface
+            }
+            val previewSubColor = if (cardColorStyle == CardColorStyle.SOLID) {
+                scheme.onPrimary.copy(alpha = 0.82f)
+            } else {
+                scheme.onSurfaceVariant
+            }
+
+            Surface(
+                color = Color.Transparent,
                 shape = MaterialTheme.shapes.medium,
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = scheme.surfaceContainerHigh
-                )
+                border = amoledSurfaceBorder(subtle = true),
+                modifier = previewModifier
             ) {
-                Surface(
-                    color = Color.Transparent,
-                    shape = MaterialTheme.shapes.medium,
-                    border = amoledSurfaceBorder(subtle = true)
+                Row(
+                    modifier = Modifier.padding(AppSpacing.md),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(AppSpacing.md),
-                        horizontalArrangement = Arrangement.spacedBy(AppSpacing.md),
-                        verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        modifier = Modifier.size(44.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        color = if (cardColorStyle == CardColorStyle.SOLID) {
+                            scheme.onPrimary.copy(alpha = 0.2f)
+                        } else {
+                            scheme.primaryContainer
+                        }
                     ) {
-                        Surface(
-                            modifier = Modifier.size(44.dp),
-                            shape = MaterialTheme.shapes.medium,
-                            color = scheme.primaryContainer
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Extension,
-                                    contentDescription = null,
-                                    tint = scheme.onPrimaryContainer,
-                                    modifier = Modifier.size(AppDimens.iconLg)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.settings_example_addon),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = scheme.onSurface
-                            )
-                            Text(
-                                text = stringResource(R.string.settings_example_meta),
-                                style = MaterialTheme.typography.bodySmall.tabular(),
-                                color = scheme.onSurfaceVariant
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Extension,
+                                contentDescription = null,
+                                tint = if (cardColorStyle == CardColorStyle.SOLID) {
+                                    scheme.onPrimary
+                                } else {
+                                    scheme.onPrimaryContainer
+                                },
+                                modifier = Modifier.size(AppDimens.iconLg)
                             )
                         }
-                        Switch(checked = true, onCheckedChange = null)
                     }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.settings_example_addon),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = previewContentColor
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_example_meta),
+                            style = MaterialTheme.typography.bodySmall.tabular(),
+                            color = previewSubColor
+                        )
+                    }
+                    Switch(checked = true, onCheckedChange = null)
                 }
             }
 
@@ -802,6 +1486,7 @@ private fun SettingsListItem(
     headlineText: String,
     supportingText: String? = null,
     leadingIcon: ImageVector,
+    onClick: (() -> Unit)? = null,
     trailingContent: @Composable (() -> Unit)? = null
 ) {
     ListItem(
@@ -829,7 +1514,9 @@ private fun SettingsListItem(
             )
         },
         trailingContent = trailingContent,
-        modifier = Modifier.padding(horizontal = 4.dp)
+        modifier = Modifier
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 4.dp)
     )
 }
 

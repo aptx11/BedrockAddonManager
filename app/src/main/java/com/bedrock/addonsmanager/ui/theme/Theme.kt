@@ -11,9 +11,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -167,29 +169,87 @@ val AppTypography = Typography(
     )
 )
 
-/** Composition local to expose list density throughout the tree. */
+/** Composition locals for UI customization throughout the tree. */
 val LocalListDensity = staticCompositionLocalOf { ListDensity.COMFORTABLE }
-
-/** Composition local to expose corner style throughout the tree. */
 val LocalCornerStyle = staticCompositionLocalOf { CornerStyle.ROUNDED }
-
-/** Composition local indicating Pure AMOLED Black mode is active. */
 val LocalIsAmoledBlack = staticCompositionLocalOf { false }
-
-/** Composition local indicating AMOLED Black applies only to the main background. */
 val LocalBlackBackgroundOnly = staticCompositionLocalOf { false }
-
-/** Composition local indicating High Contrast mode is active. */
 val LocalHighContrast = staticCompositionLocalOf { false }
-
-/** Composition local indicating floating glass navigation bar style is active. */
 val LocalGlassNavBar = staticCompositionLocalOf { true }
-
-/** Composition local indicating navigation bar stays expanded while scrolling. */
 val LocalAlwaysShowNavBar = staticCompositionLocalOf { true }
-
-/** Composition local indicating the scroll-to-top floating button is enabled. */
 val LocalShowScrollToTopButton = staticCompositionLocalOf { true }
+val LocalInterfaceScale = staticCompositionLocalOf { 1.0f }
+val LocalColorStyle = staticCompositionLocalOf { ColorStyle.PRESET }
+val LocalCardColorStyle = staticCompositionLocalOf { CardColorStyle.DEFAULT }
+val LocalShowOutlines = staticCompositionLocalOf { true }
+val LocalGlassStyle = staticCompositionLocalOf { GlassStyle.FROSTED }
+val LocalBlurIntensity = staticCompositionLocalOf { 0.45f }
+val LocalBackgroundAnimation = staticCompositionLocalOf { BackgroundAnimation.NONE }
+val LocalRandomAnimationCadence = staticCompositionLocalOf { RandomAnimationCadence.ON_LAUNCH }
+val LocalParallaxEnabled = staticCompositionLocalOf { false }
+
+private fun monochromeColorScheme(isDark: Boolean): ColorScheme =
+    if (isDark) {
+        darkColorScheme(
+            primary = Color(0xFFE4E4E8),
+            onPrimary = Color(0xFF141416),
+            primaryContainer = Color(0xFF333338),
+            onPrimaryContainer = Color(0xFFF5F5F7),
+            secondary = Color(0xFFB8B8C0),
+            onSecondary = Color(0xFF1D1D20),
+            secondaryContainer = Color(0xFF2D2D32),
+            onSecondaryContainer = Color(0xFFE4E4E8),
+            tertiary = Color(0xFFCFCFD6),
+            onTertiary = Color(0xFF1B1B1E),
+            background = Color(0xFF141416),
+            onBackground = Color(0xFFECECEF),
+            surface = Color(0xFF141416),
+            onSurface = Color(0xFFECECEF),
+            surfaceVariant = Color(0xFF3A3A40),
+            onSurfaceVariant = Color(0xFFC2C2CA),
+            surfaceContainerLowest = Color(0xFF0C0C0E),
+            surfaceContainerLow = Color(0xFF161619),
+            surfaceContainer = Color(0xFF1C1C20),
+            surfaceContainerHigh = Color(0xFF25252A),
+            surfaceContainerHighest = Color(0xFF303036),
+            outline = Color(0xFF888892),
+            outlineVariant = Color(0xFF3E3E46),
+            error = Color(0xFFFFB4AB),
+            onError = Color(0xFF690005),
+            errorContainer = Color(0xFF93000A),
+            onErrorContainer = Color(0xFFFFDAD6)
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF202024),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFE0E0E5),
+            onPrimaryContainer = Color(0xFF121214),
+            secondary = Color(0xFF52525A),
+            onSecondary = Color(0xFFFFFFFF),
+            secondaryContainer = Color(0xFFE8E8EC),
+            onSecondaryContainer = Color(0xFF1C1C20),
+            tertiary = Color(0xFF45454C),
+            onTertiary = Color(0xFFFFFFFF),
+            background = Color(0xFFFAFAFC),
+            onBackground = Color(0xFF18181B),
+            surface = Color(0xFFFAFAFC),
+            onSurface = Color(0xFF18181B),
+            surfaceVariant = Color(0xFFE6E6EC),
+            onSurfaceVariant = Color(0xFF484850),
+            surfaceContainerLowest = Color(0xFFFFFFFF),
+            surfaceContainerLow = Color(0xFFF4F4F7),
+            surfaceContainer = Color(0xFFEEEEF2),
+            surfaceContainerHigh = Color(0xFFE7E7EC),
+            surfaceContainerHighest = Color(0xFFE0E0E6),
+            outline = Color(0xFF72727A),
+            outlineVariant = Color(0xFFC8C8D0),
+            error = Color(0xFFBA1A1A),
+            onError = Color(0xFFFFFFFF),
+            errorContainer = Color(0xFFFFDAD6),
+            onErrorContainer = Color(0xFF410002)
+        )
+    }
 
 /**
  * Applies AMOLED black overrides to any dark ColorScheme.
@@ -237,7 +297,10 @@ private fun ColorScheme.withHighContrast(isDark: Boolean): ColorScheme =
         )
     }
 
-/** Returns a tuned hairline border for clean visual separation in AMOLED or High Contrast mode. */
+/**
+ * Returns a tuned hairline border for clean visual separation when Outlines,
+ * AMOLED Black, or High Contrast mode is enabled.
+ */
 @Composable
 fun amoledSurfaceBorder(
     isHighlighted: Boolean = false,
@@ -245,8 +308,10 @@ fun amoledSurfaceBorder(
 ): BorderStroke? {
     val isAmoled = LocalIsAmoledBlack.current
     val isHighContrast = LocalHighContrast.current
+    val showOutlines = LocalShowOutlines.current
     return when {
         isHighlighted -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        !showOutlines && !isHighContrast -> null
         isHighContrast -> BorderStroke(
             width = if (subtle) 1.dp else 1.25.dp,
             color = MaterialTheme.colorScheme.outline.copy(alpha = if (subtle) 0.7f else 0.95f)
@@ -254,6 +319,10 @@ fun amoledSurfaceBorder(
         isAmoled -> BorderStroke(
             width = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (subtle) 0.65f else 0.9f)
+        )
+        showOutlines -> BorderStroke(
+            width = if (subtle) 0.75.dp else 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (subtle) 0.35f else 0.55f)
         )
         else -> null
     }
@@ -346,6 +415,11 @@ fun BedrockAddonManagerTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
+    val baseDensity = LocalDensity.current
+    val scaledDensity = Density(
+        density = baseDensity.density * settings.interfaceScale,
+        fontScale = baseDensity.fontScale * settings.interfaceScale
+    )
 
     val isDarkTheme = when (settings.themeMode) {
         ThemeMode.LIGHT -> false
@@ -356,7 +430,11 @@ fun BedrockAddonManagerTheme(
     val isAmoledActive = isDarkTheme && settings.amoledBlack
 
     val colorScheme = when {
-        settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+        settings.colorStyle == ColorStyle.MONOCHROME -> {
+            monochromeColorScheme(isDarkTheme)
+        }
+        (settings.colorStyle == ColorStyle.MATERIAL_YOU || settings.dynamicColor) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (isDarkTheme) dynamicDarkColorScheme(context)
             else dynamicLightColorScheme(context)
         }
@@ -374,16 +452,27 @@ fun BedrockAddonManagerTheme(
     }
 
     val shapes = shapesForStyle(settings.cornerStyle)
+    val useGlassNavBar = settings.glassStyle != GlassStyle.SOLID
 
     CompositionLocalProvider(
+        LocalDensity provides scaledDensity,
         LocalListDensity provides settings.listDensity,
         LocalCornerStyle provides settings.cornerStyle,
         LocalIsAmoledBlack provides isAmoledActive,
         LocalBlackBackgroundOnly provides (isAmoledActive && settings.blackBackgroundOnly),
         LocalHighContrast provides settings.highContrast,
-        LocalGlassNavBar provides settings.glassNavBar,
+        LocalGlassNavBar provides useGlassNavBar,
         LocalAlwaysShowNavBar provides settings.alwaysShowNavBar,
-        LocalShowScrollToTopButton provides settings.showScrollToTopButton
+        LocalShowScrollToTopButton provides settings.showScrollToTopButton,
+        LocalInterfaceScale provides settings.interfaceScale,
+        LocalColorStyle provides settings.colorStyle,
+        LocalCardColorStyle provides settings.cardColorStyle,
+        LocalShowOutlines provides settings.showOutlines,
+        LocalGlassStyle provides settings.glassStyle,
+        LocalBlurIntensity provides settings.blurIntensity,
+        LocalBackgroundAnimation provides settings.backgroundAnimation,
+        LocalRandomAnimationCadence provides settings.randomAnimationCadence,
+        LocalParallaxEnabled provides settings.parallaxEnabled
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

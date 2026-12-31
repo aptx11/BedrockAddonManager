@@ -29,6 +29,14 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(exceptionHandler) { preferences.setThemeMode(mode) }
     }
 
+    fun setColorStyle(style: ColorStyle) {
+        viewModelScope.launch(exceptionHandler) { preferences.setColorStyle(style) }
+    }
+
+    fun setCardColorStyle(style: CardColorStyle) {
+        viewModelScope.launch(exceptionHandler) { preferences.setCardColorStyle(style) }
+    }
+
     fun setAmoledBlack(enabled: Boolean) {
         viewModelScope.launch(exceptionHandler) { preferences.setAmoledBlack(enabled) }
     }
@@ -65,6 +73,22 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(exceptionHandler) { preferences.setListDensity(density) }
     }
 
+    fun setInterfaceScale(scale: Float) {
+        viewModelScope.launch(exceptionHandler) { preferences.setInterfaceScale(scale) }
+    }
+
+    fun setShowOutlines(enabled: Boolean) {
+        viewModelScope.launch(exceptionHandler) { preferences.setShowOutlines(enabled) }
+    }
+
+    fun setGlassStyle(style: GlassStyle) {
+        viewModelScope.launch(exceptionHandler) { preferences.setGlassStyle(style) }
+    }
+
+    fun setBlurIntensity(intensity: Float) {
+        viewModelScope.launch(exceptionHandler) { preferences.setBlurIntensity(intensity) }
+    }
+
     fun setGlassNavBar(enabled: Boolean) {
         viewModelScope.launch(exceptionHandler) { preferences.setGlassNavBar(enabled) }
     }
@@ -75,5 +99,17 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setShowScrollToTopButton(enabled: Boolean) {
         viewModelScope.launch(exceptionHandler) { preferences.setShowScrollToTopButton(enabled) }
+    }
+
+    fun setBackgroundAnimation(animation: BackgroundAnimation) {
+        viewModelScope.launch(exceptionHandler) { preferences.setBackgroundAnimation(animation) }
+    }
+
+    fun setRandomAnimationCadence(cadence: RandomAnimationCadence) {
+        viewModelScope.launch(exceptionHandler) { preferences.setRandomAnimationCadence(cadence) }
+    }
+
+    fun setParallaxEnabled(enabled: Boolean) {
+        viewModelScope.launch(exceptionHandler) { preferences.setParallaxEnabled(enabled) }
     }
 }

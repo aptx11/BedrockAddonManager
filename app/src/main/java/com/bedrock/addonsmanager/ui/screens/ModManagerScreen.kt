@@ -27,6 +27,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
@@ -769,27 +771,42 @@ fun ModPackCard(
     val density = LocalListDensity.current
     val isCompact = density == ListDensity.COMPACT
     val isAmoled = LocalIsAmoledBlack.current
+    val showOutlines = LocalShowOutlines.current
+    val cardColorStyle = LocalCardColorStyle.current
     val scheme = MaterialTheme.colorScheme
     val hapticFeedback = LocalHapticFeedback.current
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
 
+    val cardContainerColor = when {
+        isSelected -> scheme.secondaryContainer.copy(alpha = 0.85f)
+        cardColorStyle == CardColorStyle.ACCENT -> scheme.primaryContainer.copy(alpha = 0.34f)
+        cardColorStyle == CardColorStyle.GRADIENT -> Color.Transparent
+        cardColorStyle == CardColorStyle.SOLID -> scheme.surfaceContainerHighest
+        else -> scheme.surfaceContainerLow
+    }
+    val cardGradientBrush = if (!isSelected && cardColorStyle == CardColorStyle.GRADIENT) {
+        Brush.horizontalGradient(
+            listOf(
+                scheme.primaryContainer.copy(alpha = 0.40f),
+                scheme.tertiaryContainer.copy(alpha = 0.30f)
+            )
+        )
+    } else null
+
     Card(
         shape = MaterialTheme.shapes.medium,
         colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) {
-                scheme.secondaryContainer.copy(alpha = 0.85f)
-            } else {
-                scheme.surfaceContainerLow
-            }
+            containerColor = cardContainerColor
         ),
         elevation = CardDefaults.cardElevation(
-            defaultElevation = if (isAmoled) 0.dp else if (isSelected) 2.dp else 1.dp,
+            defaultElevation = if (isAmoled || cardColorStyle == CardColorStyle.GRADIENT) 0.dp else if (isSelected) 2.dp else 1.dp,
             pressedElevation = 3.dp
         ),
         border = when {
             isSelected -> BorderStroke(1.5.dp, scheme.primary)
             pack.isActive -> BorderStroke(1.dp, scheme.primary.copy(alpha = 0.5f))
+            !showOutlines -> null
             isAmoled -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.72f))
             else -> BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.35f))
         },
@@ -815,6 +832,7 @@ fun ModPackCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .then(if (cardGradientBrush != null) Modifier.background(cardGradientBrush) else Modifier)
                 .padding(if (isCompact) AppSpacing.sm else AppSpacing.md)
         ) {
             Row(
