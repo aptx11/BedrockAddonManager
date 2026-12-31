@@ -7,8 +7,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -179,13 +177,13 @@ val LocalBlackBackgroundOnly = staticCompositionLocalOf { false }
 val LocalHighContrast = staticCompositionLocalOf { false }
 val LocalGlassNavBar = staticCompositionLocalOf { true }
 val LocalAlwaysShowNavBar = staticCompositionLocalOf { true }
-val LocalShowScrollToTopButton = compositionLocalOf { true }
+val LocalShowScrollToTopButton = staticCompositionLocalOf { true }
 val LocalInterfaceScale = staticCompositionLocalOf { 1.0f }
 val LocalColorStyle = staticCompositionLocalOf { ColorStyle.PRESET }
 val LocalCardColorStyle = staticCompositionLocalOf { CardColorStyle.DEFAULT }
 val LocalShowOutlines = staticCompositionLocalOf { true }
-val LocalGlassStyle = compositionLocalOf { GlassStyle.FROSTED }
-val LocalBlurIntensity = compositionLocalOf { 0.45f }
+val LocalGlassStyle = staticCompositionLocalOf { GlassStyle.FROSTED }
+val LocalBlurIntensity = staticCompositionLocalOf { 0.45f }
 val LocalBackgroundAnimation = staticCompositionLocalOf { BackgroundAnimation.NONE }
 val LocalRandomAnimationCadence = staticCompositionLocalOf { RandomAnimationCadence.ON_LAUNCH }
 val LocalParallaxEnabled = staticCompositionLocalOf { false }
@@ -313,17 +311,15 @@ fun amoledSurfaceBorder(
     val showOutlines = LocalShowOutlines.current
     return when {
         isHighlighted -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        !showOutlines && !isHighContrast -> null
         isHighContrast -> BorderStroke(
             width = if (subtle) 1.dp else 1.25.dp,
             color = MaterialTheme.colorScheme.outline.copy(alpha = if (subtle) 0.7f else 0.95f)
         )
-        // AMOLED cards are near-black on black: keep a visible edge even when
-        // outlines are off, otherwise separation disappears entirely.
         isAmoled -> BorderStroke(
             width = 1.dp,
-            color = MaterialTheme.colorScheme.outline.copy(alpha = if (subtle) 0.55f else 0.75f)
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (subtle) 0.65f else 0.9f)
         )
-        !showOutlines -> null
         showOutlines -> BorderStroke(
             width = if (subtle) 0.75.dp else 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (subtle) 0.35f else 0.55f)
@@ -356,24 +352,8 @@ private fun shapesForStyle(style: CornerStyle): Shapes = when (style) {
     )
 }
 
-internal fun contrastRatio(a: Color, b: Color): Float {
-    val lumA = a.luminance()
-    val lumB = b.luminance()
-    val lighter = maxOf(lumA, lumB)
-    val darker = minOf(lumA, lumB)
-    return (lighter + 0.05f) / (darker + 0.05f)
-}
-
-/** Black or white, whichever is more readable on [background]. */
-internal fun bestOnColor(background: Color): Color =
-    if (contrastRatio(background, Color.Black) >= contrastRatio(background, Color.White)) {
-        Color.Black
-    } else {
-        Color.White
-    }
-
 private fun customColorScheme(accent: Color, isDark: Boolean): ColorScheme {
-    val onAccent = bestOnColor(accent)
+    val onAccent = if (accent.luminance() > 0.5f) Color.Black else Color.White
     return if (isDark) {
         darkColorScheme(
             primary = accent,
@@ -436,12 +416,10 @@ fun BedrockAddonManagerTheme(
 ) {
     val context = LocalContext.current
     val baseDensity = LocalDensity.current
-    val scaledDensity = remember(baseDensity, settings.interfaceScale) {
-        Density(
-            density = baseDensity.density * settings.interfaceScale,
-            fontScale = baseDensity.fontScale
-        )
-    }
+    val scaledDensity = Density(
+        density = baseDensity.density * settings.interfaceScale,
+        fontScale = baseDensity.fontScale * settings.interfaceScale
+    )
 
     val isDarkTheme = when (settings.themeMode) {
         ThemeMode.LIGHT -> false
@@ -451,12 +429,7 @@ fun BedrockAddonManagerTheme(
 
     val isAmoledActive = isDarkTheme && settings.amoledBlack
 
-    val colorScheme = remember(
-        settings.colorStyle, settings.dynamicColor, settings.customAccentColor,
-        settings.themePreset, isDarkTheme, isAmoledActive,
-        settings.blackBackgroundOnly, settings.highContrast, context
-    ) {
-        when {
+    val colorScheme = when {
         settings.colorStyle == ColorStyle.MONOCHROME -> {
             monochromeColorScheme(isDarkTheme)
         }
@@ -474,12 +447,11 @@ fun BedrockAddonManagerTheme(
         }
     }.let { scheme ->
         if (isAmoledActive) scheme.withAmoledBlack(settings.blackBackgroundOnly) else scheme
-        }.let { scheme ->
-            if (settings.highContrast) scheme.withHighContrast(isDarkTheme) else scheme
-        }
+    }.let { scheme ->
+        if (settings.highContrast) scheme.withHighContrast(isDarkTheme) else scheme
     }
 
-    val shapes = remember(settings.cornerStyle) { shapesForStyle(settings.cornerStyle) }
+    val shapes = shapesForStyle(settings.cornerStyle)
     val useGlassNavBar = settings.glassStyle != GlassStyle.SOLID
 
     CompositionLocalProvider(
