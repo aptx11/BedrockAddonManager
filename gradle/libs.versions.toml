@@ -7,6 +7,7 @@ activityCompose = "1.9.3"
 composeBom = "2024.11.00"
 materialIconsExtended = "1.7.5"
 libsu = "6.0.0"
+shizuku = "13.1.5"
 coil = "2.7.0"
 gson = "2.11.0"
 coroutines = "1.9.0"
@@ -36,6 +37,8 @@ androidx-navigation-compose = { group = "androidx.navigation", name = "navigatio
 
 libsu-core = { group = "com.github.topjohnwu.libsu", name = "core", version.ref = "libsu" }
 libsu-io = { group = "com.github.topjohnwu.libsu", name = "io", version.ref = "libsu" }
+shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
+shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 
 coil-compose = { group = "io.coil-kt", name = "coil-compose", version.ref = "coil" }
 gson = { group = "com.google.code.gson", name = "gson", version.ref = "gson" }

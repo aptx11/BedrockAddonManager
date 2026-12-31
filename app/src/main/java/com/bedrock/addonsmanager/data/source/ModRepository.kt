@@ -51,7 +51,14 @@ class ModRepository(private val context: Context) {
 
     suspend fun evaluateStorageAccess(): StorageAccessState = withContext(Dispatchers.IO) {
         val rootOk = isRootAvailable()
-        storagePaths.evaluateAccessState(rootOk)
+        val state = storagePaths.evaluateAccessState(rootOk)
+        ShellProvider.configure(
+            context = context,
+            mode = state.activeMode,
+            basePath = storagePaths.basePath,
+            safTreeUri = state.safTreeUri
+        )
+        state
     }
 
     private fun computeDirectorySignature(entries: List<File>): Int {
@@ -72,17 +79,18 @@ class ModRepository(private val context: Context) {
         try {
             val basePath = storagePaths.basePath
             val worldsDir = storagePaths.worldsPath
-            val worldsDirFile = SuFile(worldsDir)
+            val worldEntries = ShellProvider.listDirectory(worldsDir)
+                .filter { it.isDirectory && !it.name.startsWith(".") }
+            val worldFolders = worldEntries.map { SuFile(it.fullPath) }
 
-            if (!worldsDirFile.exists() || !worldsDirFile.isDirectory) {
-                Log.w(TAG, "Worlds directory does not exist or not a directory: $worldsDir")
-                worldsCache = null
-                return@withContext Result.success(emptyList())
+            if (worldFolders.isEmpty() && ShellProvider.currentMode() == StorageAccessMode.ROOT) {
+                val worldsDirFile = SuFile(worldsDir)
+                if (!worldsDirFile.exists() || !worldsDirFile.isDirectory) {
+                    Log.w(TAG, "Worlds directory does not exist or not a directory: $worldsDir")
+                    worldsCache = null
+                    return@withContext Result.success(emptyList())
+                }
             }
-
-            val worldFolders = worldsDirFile.listFiles()
-                ?.filter { it.isDirectory && !it.name.startsWith(".") }
-                ?: emptyList()
 
             val signature = computeDirectorySignature(worldFolders)
             val cached = worldsCache
@@ -209,21 +217,23 @@ class ModRepository(private val context: Context) {
                 PackType.SKIN -> storagePaths.skinPacksPath
             }
 
-            val packsDirFile = SuFile(packsDir)
-            if (!packsDirFile.exists() || !packsDirFile.isDirectory) {
-                Log.w(TAG, "Packs directory does not exist or not a directory: $packsDir")
-                packsMetaCache.remove(type)
-                return@withContext Result.success(emptyList())
-            }
-
-            val packEntries = packsDirFile.listFiles()
-                ?.filter { entry ->
+            val listedEntries = ShellProvider.listDirectory(packsDir)
+                .filter { entry ->
                     !entry.name.startsWith(".") && (
                         entry.isDirectory ||
-                            (entry.isFile && entry.extension.lowercase() in ARCHIVE_EXTENSIONS)
+                            entry.name.substringAfterLast('.', "").lowercase() in ARCHIVE_EXTENSIONS
                         )
                 }
-                ?: emptyList()
+            val packEntries = listedEntries.map { SuFile(it.fullPath) }
+
+            if (packEntries.isEmpty() && ShellProvider.currentMode() == StorageAccessMode.ROOT) {
+                val packsDirFile = SuFile(packsDir)
+                if (!packsDirFile.exists() || !packsDirFile.isDirectory) {
+                    Log.w(TAG, "Packs directory does not exist or not a directory: $packsDir")
+                    packsMetaCache.remove(type)
+                    return@withContext Result.success(emptyList())
+                }
+            }
 
             val signature = computeDirectorySignature(packEntries)
             val cached = packsMetaCache[type]
@@ -516,16 +526,9 @@ class ModRepository(private val context: Context) {
                     PackType.SKIN -> storagePaths.skinPacksPath
                 }
                 val packPath = "$packsDir/${pack.folderName}"
-                val suFile = SuFile(packPath)
-
-                if (suFile.exists()) {
-                    val deleted = if (suFile.isDirectory) suFile.deleteRecursively() else suFile.delete()
-                    if (!deleted) {
-                        val shellResult = ShellProvider.exec("rm", "-rf", packPath)
-                        if (!shellResult.isSuccess) {
-                            return@withContext Result.failure(IOException("Failed to delete: $packPath"))
-                        }
-                    }
+                val deleted = ShellProvider.deletePath(packPath)
+                if (!deleted) {
+                    return@withContext Result.failure(IOException("Failed to delete: $packPath"))
                 }
 
                 val cacheBase = File(context.cacheDir, "pack_icons/${pack.packType.dirName}")
@@ -536,16 +539,15 @@ class ModRepository(private val context: Context) {
             }
 
             // Clean up references from worlds only when a world actually references a deleted UUID
-            val worldsDirFile = SuFile(storagePaths.worldsPath)
-            if (worldsDirFile.exists() && worldsDirFile.isDirectory) {
-                val worldFolders = worldsDirFile.listFiles()?.filter { it.isDirectory } ?: emptyList()
+            val worldFolders = ShellProvider.listDirectory(storagePaths.worldsPath).filter { it.isDirectory }
+            if (worldFolders.isNotEmpty()) {
                 val resDeactivate = packs.filter { it.packType == PackType.RESOURCE }
                 val behDeactivate = packs.filter { it.packType == PackType.BEHAVIOR }
                 val resDeactivateUuids = resDeactivate.map { it.uuid }.toSet()
                 val behDeactivateUuids = behDeactivate.map { it.uuid }.toSet()
 
                 worldFolders.mapConcurrently(maxConcurrency = IO_CONCURRENCY_LIMIT) { worldFolder ->
-                    val worldPath = worldFolder.absolutePath
+                    val worldPath = worldFolder.fullPath
                     if (resDeactivateUuids.isNotEmpty()) {
                         removeUuidsFromWorldIfPresent(worldPath, PackType.RESOURCE, resDeactivateUuids)
                     }

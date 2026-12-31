@@ -96,6 +96,10 @@ dependencies {
     implementation(libs.libsu.core)
     implementation(libs.libsu.io)
 
+    // Shizuku for non-root shell / run-as access
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
+
     // Image loading with Coil
     implementation(libs.coil.compose)
 

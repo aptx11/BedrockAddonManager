@@ -234,6 +234,17 @@
     <string name="settings_all_files_title">All Files Access</string>
     <string name="settings_all_files_granted">Granted for shared storage paths</string>
     <string name="settings_all_files_needed">Needed for /storage/emulated/0/… without root</string>
+    <string name="settings_access_mode_title">Access Method</string>
+    <string name="settings_access_mode_active">Active: %1$s</string>
+    <string name="settings_shizuku_title">Shizuku Access</string>
+    <string name="settings_shizuku_granted">Shizuku permission granted</string>
+    <string name="settings_shizuku_available">Shizuku is running — grant permission</string>
+    <string name="settings_shizuku_missing">Shizuku service not detected</string>
+    <string name="settings_saf_title">SAF Folder (DocumentsProvider)</string>
+    <string name="settings_saf_granted">Folder permission granted</string>
+    <string name="settings_saf_missing">No folder selected</string>
+    <string name="action_pick_folder">Pick Folder</string>
+    <string name="action_clear">Clear</string>
     <string name="settings_section_about">About</string>
     <string name="settings_about_version">v1.1.0 • Material Design 3</string>
     <string name="settings_picker_title">Custom Accent Color</string>

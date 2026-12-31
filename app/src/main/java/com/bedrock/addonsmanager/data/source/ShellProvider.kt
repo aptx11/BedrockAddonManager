@@ -1,6 +1,7 @@
 package com.bedrock.addonsmanager.data.source
 
 import android.content.Context
+import android.net.Uri
 import android.util.Log
 import com.topjohnwu.superuser.Shell
 import com.topjohnwu.superuser.io.SuFile
@@ -13,12 +14,24 @@ import java.io.FileInputStream
 import java.nio.charset.StandardCharsets
 
 /**
- * Manages Root shell and fallback filesystem operations using libsu.
+ * Manages file I/O across Root (libsu), Shizuku (run-as / shell), SAF, and Direct File backends.
  */
 object ShellProvider {
     private const val TAG = "ShellProvider"
 
     private val MINECRAFT_COLOR_REGEX = Regex("[§\u00A7][0-9a-zA-Z]")
+
+    @Volatile
+    private var activeMode: StorageAccessMode = StorageAccessMode.ROOT
+
+    @Volatile
+    private var configuredBasePath: String = StoragePaths.DEFAULT_BASE_PATH
+
+    @Volatile
+    private var configuredSafUri: Uri? = null
+
+    @Volatile
+    private var appContext: Context? = null
 
     init {
         Shell.enableVerboseLogging = false
@@ -27,6 +40,23 @@ object ShellProvider {
                 .setTimeout(15)
         )
     }
+
+    /**
+     * Configures the active non-root/root backend used by subsequent file operations.
+     */
+    fun configure(
+        context: Context,
+        mode: StorageAccessMode,
+        basePath: String,
+        safTreeUri: String?
+    ) {
+        appContext = context.applicationContext
+        activeMode = mode
+        configuredBasePath = basePath.trimEnd('/')
+        configuredSafUri = safTreeUri?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+    }
+
+    fun currentMode(): StorageAccessMode = activeMode
 
     /**
      * Check whether root access is granted.
@@ -42,7 +72,7 @@ object ShellProvider {
     }
 
     /**
-     * Execute a shell command and return stdout lines.
+     * Execute a root shell command and return stdout lines.
      *
      * Each element of [commands] is passed as a separate argv entry, so user-controlled
      * values (folder names, paths) can never break out and inject shell metacharacters.
@@ -66,6 +96,7 @@ object ShellProvider {
      * Returns a map of `childFolderName -> bytes`, or empty map if unavailable.
      */
     suspend fun getChildDirectorySizes(parentPath: String): Map<String, Long> = withContext(Dispatchers.IO) {
+        if (activeMode != StorageAccessMode.ROOT) return@withContext emptyMap()
         try {
             val result = exec("du", "-k", "-d", "1", parentPath)
             if (!result.isSuccess || result.output.isEmpty()) return@withContext emptyMap()
@@ -89,8 +120,85 @@ object ShellProvider {
     }
 
     /**
-     * Read the full text of a file using standard File when directly readable,
-     * falling back to SuFile for root-protected paths.
+     * Lists immediate child entries of [dirPath] using the currently configured backend.
+     */
+    suspend fun listDirectory(dirPath: String): List<RemoteFileEntry> = withContext(Dispatchers.IO) {
+        when (activeMode) {
+            StorageAccessMode.SHIZUKU_RUN_AS ->
+                ShizukuBackend.listDirectory(dirPath, useRunAs = true)
+            StorageAccessMode.SHIZUKU_SHELL ->
+                ShizukuBackend.listDirectory(dirPath, useRunAs = false)
+            StorageAccessMode.SAF -> {
+                val ctx = appContext ?: return@withContext emptyList()
+                val uri = configuredSafUri ?: return@withContext emptyList()
+                val rel = SafBackend.relativePathFromBase(configuredBasePath, dirPath) ?: return@withContext emptyList()
+                SafBackend.listDirectory(ctx, uri, rel).map { entry ->
+                    entry.copy(fullPath = "${dirPath.trimEnd('/')}/${entry.name}")
+                }
+            }
+            StorageAccessMode.DIRECT_FILE -> {
+                val dir = File(dirPath)
+                if (!dir.exists() || !dir.isDirectory) return@withContext emptyList()
+                dir.listFiles()?.map { child ->
+                    RemoteFileEntry(
+                        name = child.name,
+                        fullPath = child.absolutePath,
+                        isDirectory = child.isDirectory,
+                        lastModified = child.lastModified(),
+                        size = if (child.isFile) child.length() else 0L
+                    )
+                } ?: emptyList()
+            }
+            StorageAccessMode.ROOT, StorageAccessMode.AUTO -> {
+                val dir = SuFile(dirPath)
+                if (!dir.exists() || !dir.isDirectory) return@withContext emptyList()
+                dir.listFiles()?.map { child ->
+                    RemoteFileEntry(
+                        name = child.name,
+                        fullPath = child.absolutePath,
+                        isDirectory = child.isDirectory,
+                        lastModified = child.lastModified(),
+                        size = if (child.isFile) child.length() else 0L
+                    )
+                } ?: emptyList()
+            }
+        }
+    }
+
+    /**
+     * Deletes a file or directory using the currently configured backend.
+     */
+    suspend fun deletePath(targetPath: String): Boolean = withContext(Dispatchers.IO) {
+        when (activeMode) {
+            StorageAccessMode.SHIZUKU_RUN_AS ->
+                ShizukuBackend.deletePath(targetPath, useRunAs = true)
+            StorageAccessMode.SHIZUKU_SHELL ->
+                ShizukuBackend.deletePath(targetPath, useRunAs = false)
+            StorageAccessMode.SAF -> {
+                val ctx = appContext ?: return@withContext false
+                val uri = configuredSafUri ?: return@withContext false
+                val rel = SafBackend.relativePathFromBase(configuredBasePath, targetPath) ?: return@withContext false
+                SafBackend.deleteEntry(ctx, uri, rel)
+            }
+            StorageAccessMode.DIRECT_FILE -> {
+                val file = File(targetPath)
+                if (!file.exists()) true
+                else if (file.isDirectory) file.deleteRecursively()
+                else file.delete()
+            }
+            StorageAccessMode.ROOT, StorageAccessMode.AUTO -> {
+                val suFile = SuFile(targetPath)
+                if (!suFile.exists()) true
+                else {
+                    val deleted = if (suFile.isDirectory) suFile.deleteRecursively() else suFile.delete()
+                    deleted || exec("rm", "-rf", targetPath).isSuccess
+                }
+            }
+        }
+    }
+
+    /**
+     * Read the full text of a file using the active backend, with direct File fast path when readable.
      */
     suspend fun readFileText(filePath: String): String? = withContext(Dispatchers.IO) {
         try {
@@ -98,9 +206,25 @@ object ShellProvider {
             if (regularFile.isFile && regularFile.canRead()) {
                 return@withContext regularFile.readText(StandardCharsets.UTF_8)
             }
-            val suFile = SuFile(filePath)
-            if (!suFile.exists() || !suFile.isFile) return@withContext null
-            SuFileInputStream.open(suFile).bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+            when (activeMode) {
+                StorageAccessMode.SHIZUKU_RUN_AS ->
+                    return@withContext ShizukuBackend.readFileText(filePath, useRunAs = true)
+                StorageAccessMode.SHIZUKU_SHELL ->
+                    return@withContext ShizukuBackend.readFileText(filePath, useRunAs = false)
+                StorageAccessMode.SAF -> {
+                    val ctx = appContext ?: return@withContext null
+                    val uri = configuredSafUri ?: return@withContext null
+                    val rel = SafBackend.relativePathFromBase(configuredBasePath, filePath) ?: return@withContext null
+                    return@withContext SafBackend.readFileText(ctx, uri, rel)
+                }
+                StorageAccessMode.DIRECT_FILE ->
+                    return@withContext null
+                StorageAccessMode.ROOT, StorageAccessMode.AUTO -> {
+                    val suFile = SuFile(filePath)
+                    if (!suFile.exists() || !suFile.isFile) return@withContext null
+                    SuFileInputStream.open(suFile).bufferedReader(StandardCharsets.UTF_8).use { it.readText() }
+                }
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed reading $filePath", e)
             null
@@ -108,7 +232,7 @@ object ShellProvider {
     }
 
     /**
-     * Write text to a file using standard File if writable, or SuFile with root access.
+     * Write text to a file using the active backend (Direct File, Shizuku, SAF, or Root SuFile).
      */
     suspend fun writeFileText(
         context: Context,
@@ -117,6 +241,38 @@ object ShellProvider {
         createBackup: Boolean = true
     ): Boolean = withContext(Dispatchers.IO) {
         try {
+            when (activeMode) {
+                StorageAccessMode.SHIZUKU_RUN_AS ->
+                    return@withContext ShizukuBackend.writeFileText(
+                        targetFilePath, content, createBackup, useRunAs = true
+                    )
+                StorageAccessMode.SHIZUKU_SHELL ->
+                    return@withContext ShizukuBackend.writeFileText(
+                        targetFilePath, content, createBackup, useRunAs = false
+                    )
+                StorageAccessMode.SAF -> {
+                    val uri = configuredSafUri ?: return@withContext false
+                    val rel = SafBackend.relativePathFromBase(configuredBasePath, targetFilePath)
+                        ?: return@withContext false
+                    return@withContext SafBackend.writeFileText(context, uri, rel, content, createBackup)
+                }
+                StorageAccessMode.DIRECT_FILE ->
+                    return@withContext writeRegularFileText(targetFilePath, content, createBackup)
+                StorageAccessMode.ROOT, StorageAccessMode.AUTO -> {
+                    // Use direct File when already writable without root
+                    val regularTarget = File(targetFilePath)
+                    val regularParent = regularTarget.parentFile
+                    if ((regularTarget.exists() && regularTarget.canWrite()) ||
+                        (regularParent != null && regularParent.exists() && regularParent.canWrite())
+                    ) {
+                        if (writeRegularFileText(targetFilePath, content, createBackup)) {
+                            return@withContext true
+                        }
+                    }
+                }
+            }
+
+            // Root (SuFile) path
             val suFile = SuFile(targetFilePath)
             suFile.parentFile?.let { parent ->
                 if (!parent.exists()) parent.mkdirs()
@@ -168,12 +324,43 @@ object ShellProvider {
         }
     }
 
+    private fun writeRegularFileText(
+        targetFilePath: String,
+        content: String,
+        createBackup: Boolean
+    ): Boolean {
+        return try {
+            val file = File(targetFilePath)
+            file.parentFile?.let { parent ->
+                if (!parent.exists()) parent.mkdirs()
+            }
+            if (createBackup && file.exists()) {
+                runCatching { file.copyTo(File("$targetFilePath.bak"), overwrite = true) }
+            }
+            val tmpFile = File("$targetFilePath.tmp")
+            tmpFile.writeText(content, StandardCharsets.UTF_8)
+            if (!tmpFile.renameTo(file)) {
+                tmpFile.delete()
+                file.writeText(content, StandardCharsets.UTF_8)
+            }
+            true
+        } catch (e: Exception) {
+            Log.e(TAG, "Regular file write failed for $targetFilePath", e)
+            false
+        }
+    }
+
     /**
-     * Copies a local directory tree into [targetDirPath] using SuFile streams so root-restricted
-     * launcher directories can receive imported packs or worlds reliably.
+     * Copies a local directory tree into [targetDirPath] using SuFile streams or direct File I/O.
      */
     suspend fun copyDirectoryToTarget(sourceDir: File, targetDirPath: String): Boolean = withContext(Dispatchers.IO) {
         try {
+            if (activeMode == StorageAccessMode.DIRECT_FILE) {
+                val targetDir = File(targetDirPath)
+                if (targetDir.exists()) targetDir.deleteRecursively()
+                return@withContext sourceDir.copyRecursively(targetDir, overwrite = true)
+            }
+
             val targetDir = SuFile(targetDirPath)
             if (targetDir.exists()) {
                 if (!targetDir.deleteRecursively()) {
@@ -223,9 +410,8 @@ object ShellProvider {
     }
 
     /**
-     * Safely copy an image from a root-restricted directory into the app's cache
-     * using SuFile for better performance. Skips copying when [targetCacheFile]
-     * is already non-empty and at least as fresh as [sourceLastModified].
+     * Safely copy an image from the target directory into the app's cache using the active backend.
+     * Skips copying when [targetCacheFile] is already non-empty and at least as fresh as [sourceLastModified].
      */
     suspend fun copyImageToCache(
         sourcePath: String,
@@ -256,6 +442,22 @@ object ShellProvider {
                 }
                 targetCacheFile.setReadable(true, false)
                 return@withContext true
+            }
+
+            when (activeMode) {
+                StorageAccessMode.SHIZUKU_RUN_AS ->
+                    return@withContext ShizukuBackend.copyFileToLocal(sourcePath, targetCacheFile, useRunAs = true)
+                StorageAccessMode.SHIZUKU_SHELL ->
+                    return@withContext ShizukuBackend.copyFileToLocal(sourcePath, targetCacheFile, useRunAs = false)
+                StorageAccessMode.SAF -> {
+                    val ctx = appContext ?: return@withContext false
+                    val uri = configuredSafUri ?: return@withContext false
+                    val rel = SafBackend.relativePathFromBase(configuredBasePath, sourcePath) ?: return@withContext false
+                    return@withContext SafBackend.copyToLocalFile(ctx, uri, rel, targetCacheFile)
+                }
+                StorageAccessMode.DIRECT_FILE ->
+                    return@withContext false
+                StorageAccessMode.ROOT, StorageAccessMode.AUTO -> Unit
             }
 
             val sourceFile = SuFile(sourcePath)

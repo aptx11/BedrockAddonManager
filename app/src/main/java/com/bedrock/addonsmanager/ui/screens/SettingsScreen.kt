@@ -29,8 +29,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bedrock.addonsmanager.R
+import com.bedrock.addonsmanager.data.source.StorageAccessMode
 import com.bedrock.addonsmanager.ui.components.StatusBadge
 import com.bedrock.addonsmanager.ui.components.openAllFilesAccessSettings
 import com.bedrock.addonsmanager.ui.theme.*
@@ -730,12 +733,91 @@ private fun StorageBehaviorSection(mainViewModel: MainViewModel) {
     val context = LocalContext.current
     var editedPath by remember(uiState.currentBasePath) { mutableStateOf(uiState.currentBasePath) }
     val scheme = MaterialTheme.colorScheme
+    val safPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            mainViewModel.setSafTreeUri(uri)
+        }
+    }
+    val access = uiState.storageAccess
 
     Column(verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
         SettingsSectionHeader(
             icon = Icons.Default.Folder,
             title = stringResource(R.string.settings_section_storage)
         )
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.xs),
+            shape = MaterialTheme.shapes.medium,
+            color = scheme.surfaceContainer,
+            border = amoledSurfaceBorder(subtle = true)
+        ) {
+            Column(
+                modifier = Modifier.padding(AppSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_access_mode_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = scheme.onSurface
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_access_mode_active, access.activeMode.displayName),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.primary
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
+                ) {
+                    StorageAccessMode.entries.forEach { mode ->
+                        val selected = access.selectedMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = { mainViewModel.setStorageAccessMode(mode) },
+                            label = { Text(mode.displayName, maxLines = 1) },
+                            leadingIcon = if (selected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(AppDimens.iconSm)
+                                    )
+                                }
+                            } else null
+                        )
+                    }
+                }
+
+                Text(
+                    text = access.selectedMode.description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant
+                )
+
+                access.statusReason?.let { reason ->
+                    Text(
+                        text = reason,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.error
+                    )
+                }
+            }
+        }
 
         Surface(
             modifier = Modifier
@@ -827,8 +909,76 @@ private fun StorageBehaviorSection(mainViewModel: MainViewModel) {
             }
         )
 
+        SettingsListItem(
+            headlineText = stringResource(R.string.settings_shizuku_title),
+            supportingText = stringResource(
+                when {
+                    access.isShizukuGranted -> R.string.settings_shizuku_granted
+                    access.isShizukuAvailable -> R.string.settings_shizuku_available
+                    else -> R.string.settings_shizuku_missing
+                }
+            ),
+            leadingIcon = if (access.isShizukuGranted) Icons.Default.CheckCircle else Icons.Default.Terminal,
+            trailingContent = {
+                when {
+                    access.isShizukuGranted -> StatusBadge(
+                        text = stringResource(R.string.status_granted),
+                        containerColor = scheme.primaryContainer.copy(alpha = 0.65f),
+                        contentColor = scheme.onPrimaryContainer,
+                        leadingDotColor = scheme.primary,
+                        borderColor = scheme.primary.copy(alpha = 0.35f)
+                    )
+                    access.isShizukuAvailable -> FilledTonalButton(
+                        onClick = { mainViewModel.requestShizukuPermission() },
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
+                        modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
+                    ) {
+                        Text(stringResource(R.string.action_grant), style = MaterialTheme.typography.labelMedium)
+                    }
+                    else -> StatusBadge(
+                        text = stringResource(R.string.status_unavailable),
+                        containerColor = scheme.surfaceContainerHighest,
+                        contentColor = scheme.onSurfaceVariant,
+                        leadingDotColor = scheme.outline,
+                        borderColor = scheme.outlineVariant
+                    )
+                }
+            }
+        )
+
+        SettingsListItem(
+            headlineText = stringResource(R.string.settings_saf_title),
+            supportingText = if (access.isSafGranted) {
+                stringResource(R.string.settings_saf_granted)
+            } else {
+                stringResource(R.string.settings_saf_missing)
+            },
+            leadingIcon = if (access.isSafGranted) Icons.Default.FolderOpen else Icons.Default.CreateNewFolder,
+            trailingContent = {
+                Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+                    if (access.isSafGranted) {
+                        TextButton(
+                            onClick = { mainViewModel.clearSafTreeUri() },
+                            modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
+                        ) {
+                            Text(stringResource(R.string.action_clear), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    FilledTonalButton(
+                        onClick = { safPickerLauncher.launch(null) },
+                        shape = MaterialTheme.shapes.small,
+                        contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
+                        modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
+                    ) {
+                        Text(stringResource(R.string.action_pick_folder), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
+        )
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val allFilesGranted = uiState.storageAccess.hasAllFilesAccess
+            val allFilesGranted = access.hasAllFilesAccess
             SettingsListItem(
                 headlineText = stringResource(R.string.settings_all_files_title),
                 supportingText = stringResource(

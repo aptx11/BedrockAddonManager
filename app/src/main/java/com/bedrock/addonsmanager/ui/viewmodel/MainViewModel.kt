@@ -9,6 +9,8 @@ import androidx.lifecycle.viewModelScope
 import com.bedrock.addonsmanager.data.model.*
 import com.bedrock.addonsmanager.data.source.ContentArchive
 import com.bedrock.addonsmanager.data.source.ModRepository
+import com.bedrock.addonsmanager.data.source.ShizukuBackend
+import com.bedrock.addonsmanager.data.source.StorageAccessMode
 import com.bedrock.addonsmanager.data.source.StorageAccessState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -585,6 +587,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.storagePaths.resetToDefault()
         _uiState.update { it.copy(currentBasePath = repository.storagePaths.basePath) }
         refreshWorldsAndLocalPacks(forceRefresh = true)
+    }
+
+    fun setStorageAccessMode(mode: StorageAccessMode) {
+        repository.storagePaths.accessMode = mode
+        refreshWorldsAndLocalPacks(forceRefresh = true)
+    }
+
+    fun setSafTreeUri(uri: Uri) {
+        try {
+            val flags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            getApplication<Application>().contentResolver.takePersistableUriPermission(uri, flags)
+        } catch (e: Exception) {
+            Log.w("MainViewModel", "Failed to persist SAF permission", e)
+        }
+        repository.storagePaths.safTreeUri = uri.toString()
+        refreshWorldsAndLocalPacks(forceRefresh = true)
+    }
+
+    fun clearSafTreeUri() {
+        repository.storagePaths.safTreeUri = null
+        refreshWorldsAndLocalPacks(forceRefresh = true)
+    }
+
+    fun requestShizukuPermission() {
+        val requested = ShizukuBackend.requestPermission()
+        if (!requested) {
+            _uiState.update {
+                it.copy(userMessage = "Shizuku is not running or permission cannot be requested right now.")
+            }
+        } else {
+            refreshWorldsAndLocalPacks(forceRefresh = true)
+        }
     }
 
     fun clearUserMessage() {
