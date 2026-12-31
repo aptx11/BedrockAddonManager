@@ -134,11 +134,7 @@ class MainActivity : ComponentActivity() {
 
                 // Expand the nav bar whenever the user toggles "Always show navigation bar" on or switches tabs.
                 LaunchedEffect(alwaysShowNavBar, currentDestination?.route) {
-                    if (alwaysShowNavBar) {
-                        isNavBarCompact = false
-                    } else {
-                        isNavBarCompact = false
-                    }
+                    isNavBarCompact = false
                 }
 
                 // Detect scroll direction across any screen to shrink/expand the navigation bar smoothly.
@@ -179,7 +175,7 @@ class MainActivity : ComponentActivity() {
                     val result = snackbarHostState.showSnackbar(
                         message = message,
                         actionLabel = if (retryAction != null) retryLabel else null,
-                        duration = if (retryAction != null) SnackbarDuration.Long else SnackbarDuration.Short
+                        duration = SnackbarDuration.Long
                     )
                     viewModel.clearUserMessage()
                     if (result == SnackbarResult.ActionPerformed) {
@@ -274,7 +270,7 @@ class MainActivity : ComponentActivity() {
                                             } == true
 
                                             NavigationBarItem(
-                                                icon = { Icon(dest.icon, contentDescription = label) },
+                                                icon = { Icon(dest.icon, contentDescription = null) },
                                                 label = {
                                                     Text(
                                                         text = label,

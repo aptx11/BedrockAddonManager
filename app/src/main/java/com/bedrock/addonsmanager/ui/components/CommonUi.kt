@@ -45,11 +45,18 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.bedrock.addonsmanager.R
 import com.bedrock.addonsmanager.data.source.StorageAccessState
 import com.bedrock.addonsmanager.ui.theme.AppDimens
+import com.bedrock.addonsmanager.ui.theme.LocalGlassNavBar
 import com.bedrock.addonsmanager.ui.theme.AppSpacing
 import com.bedrock.addonsmanager.ui.theme.amoledSurfaceBorder
 import com.bedrock.addonsmanager.ui.theme.tabular
@@ -103,7 +110,7 @@ fun AppSearchBar(
         placeholder = {
             Text(
                 text = placeholder,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
                 maxLines = 1
             )
@@ -111,7 +118,7 @@ fun AppSearchBar(
         leadingIcon = {
             Icon(
                 imageVector = Icons.Default.Search,
-                contentDescription = stringResource(R.string.cd_search_icon),
+                contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary
             )
         },
@@ -260,7 +267,8 @@ fun StatusBadge(
                 text = text,
                 style = if (useTabularNumerals) baseStyle.tabular() else baseStyle,
                 color = contentColor,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -410,8 +418,16 @@ fun AppLoadingOverlay(
     modifier: Modifier = Modifier
 ) {
     Surface(
+        onClick = {},
         color = MaterialTheme.colorScheme.background.copy(alpha = 0.72f),
-        modifier = modifier.fillMaxSize()
+        modifier = modifier
+            .fillMaxSize()
+            // Modal: consume touches so the list behind cannot be interacted
+            // with, and announce the loading state to accessibility services.
+            .semantics {
+                liveRegion = LiveRegionMode.Polite
+                paneTitle = message
+            }
     ) {
         Box(contentAlignment = Alignment.Center) {
             Card(
@@ -558,7 +574,7 @@ fun ScrollToTopButton(
             border = amoledSurfaceBorder(subtle = true)
                 ?: BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.55f)),
             shadowElevation = 6.dp,
-            modifier = Modifier.size(46.dp)
+            modifier = Modifier.size(AppDimens.minTouchTarget)
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
@@ -569,4 +585,19 @@ fun ScrollToTopButton(
             }
         }
     }
+}
+
+/**
+ * Bottom content clearance for the floating glass nav bar: bar height
+ * (68dp + 10dp vertical padding each side) plus the system navigation-bar
+ * inset (gesture vs 3-button) plus [extra] margin. Returns just [extra]
+ * when the solid navigation bar is in use (Scaffold insets handle it).
+ */
+@Composable
+fun glassNavContentClearance(extra: Dp = 16.dp): Dp {
+    if (!LocalGlassNavBar.current) return extra
+    val navBarBottom = with(androidx.compose.ui.platform.LocalDensity.current) {
+        WindowInsets.navigationBars.getBottom(this).toDp()
+    }
+    return navBarBottom + 88.dp + extra
 }

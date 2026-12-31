@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.bedrock.addonsmanager.R
 import com.bedrock.addonsmanager.core.curseforge.CurseForgeApiException
 import com.bedrock.addonsmanager.core.curseforge.CurseForgeErrorKind
 import com.bedrock.addonsmanager.core.curseforge.CurseForgeRepository
@@ -26,6 +27,14 @@ class CurseForgeBrowseViewModel(application: Application) : AndroidViewModel(app
     companion object {
         const val PAGE_SIZE = 20
         private const val MAX_INDEX = 10000
+
+        internal fun indexForPage(page: Int): Int = (page * PAGE_SIZE).coerceAtMost(MAX_INDEX)
+
+        internal fun calculateTotalPages(totalCount: Long, pageSize: Int): Int {
+            if (totalCount <= 0) return 1
+            val effectiveTotal = minOf(totalCount, 10000L)
+            return ceil(effectiveTotal.toDouble() / pageSize.toDouble()).toInt().coerceAtLeast(1)
+        }
     }
 
     @Immutable
@@ -58,7 +67,7 @@ class CurseForgeBrowseViewModel(application: Application) : AndroidViewModel(app
             it.copy(
                 isLoading = false,
                 isRefreshing = false,
-                error = throwable.localizedMessage ?: "Unexpected network error"
+                error = getApplication<Application>().getString(R.string.msg_cf_load_failed_generic)
             )
         }
     }
@@ -74,13 +83,10 @@ class CurseForgeBrowseViewModel(application: Application) : AndroidViewModel(app
         search(targetPage = 0)
     }
 
-    private fun indexForPage(page: Int): Int = (page * PAGE_SIZE).coerceAtMost(MAX_INDEX)
+    private fun indexForPage(page: Int): Int = Companion.indexForPage(page)
 
-    private fun calculateTotalPages(totalCount: Long, pageSize: Int): Int {
-        if (totalCount <= 0) return 1
-        val effectiveTotal = minOf(totalCount, 10000L)
-        return ceil(effectiveTotal.toDouble() / pageSize.toDouble()).toInt().coerceAtLeast(1)
-    }
+    private fun calculateTotalPages(totalCount: Long, pageSize: Int): Int =
+        Companion.calculateTotalPages(totalCount, pageSize)
 
     fun loadCategories() {
         viewModelScope.launch(exceptionHandler) {
@@ -98,7 +104,7 @@ class CurseForgeBrowseViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    fun search(targetPage: Int = 0, isPullToRefresh: Boolean = false) {
+    fun search(targetPage: Int = 0, isPullToRefresh: Boolean = false, forceRefresh: Boolean = false) {
         activeSearchJob?.cancel()
         activeSearchJob = viewModelScope.launch(exceptionHandler) {
             val state = _uiState.value
@@ -122,7 +128,9 @@ class CurseForgeBrowseViewModel(application: Application) : AndroidViewModel(app
                 page = indexForPage(targetPage),
                 pageSize = PAGE_SIZE,
                 sortField = state.sortField,
-                sortOrder = state.sortOrder
+                sortOrder = state.sortOrder,
+                // Pull-to-refresh / retry must bypass in-memory and HTTP caches.
+                forceRefresh = forceRefresh || isPullToRefresh
             )
 
             result.fold(
@@ -167,7 +175,7 @@ class CurseForgeBrowseViewModel(application: Application) : AndroidViewModel(app
                         old.copy(
                             isLoading = false,
                             isRefreshing = false,
-                            error = error.localizedMessage ?: "Failed to load content",
+                            error = getApplication<Application>().getString(R.string.msg_cf_load_failed_generic),
                             errorKind = kind,
                             retryAfterSeconds = apiEx?.retryAfterSeconds,
                             apiKeyMissing = kind == CurseForgeErrorKind.API_KEY_MISSING
@@ -237,13 +245,13 @@ class CurseForgeBrowseViewModel(application: Application) : AndroidViewModel(app
     }
 
     fun retry() {
-        search(targetPage = _uiState.value.currentPage)
+        search(targetPage = _uiState.value.currentPage, forceRefresh = true)
     }
 
     fun clearCacheAndRefresh() {
-        repository.clearCache()
-        loadCategories()
-        loadGameVersions()
+        // Only search results are stale on pull-to-refresh; categories and
+        // game versions keep their longer TTL caches.
+        repository.clearSearchCache()
         search(targetPage = _uiState.value.currentPage, isPullToRefresh = true)
     }
 }

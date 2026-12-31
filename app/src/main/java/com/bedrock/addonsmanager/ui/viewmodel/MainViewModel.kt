@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.bedrock.addonsmanager.R
 import com.bedrock.addonsmanager.data.model.*
 import com.bedrock.addonsmanager.data.source.ContentArchive
 import com.bedrock.addonsmanager.data.source.ModRepository
@@ -46,6 +47,20 @@ data class UiState(
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = ModRepository(application)
 
+    private fun str(resId: Int, vararg args: Any): String =
+        getApplication<Application>().getString(resId, *args)
+
+    private fun plural(resId: Int, quantity: Int, vararg args: Any): String =
+        getApplication<Application>().resources.getQuantityString(resId, quantity, *args)
+
+    private fun errorText(error: Throwable): String =
+        error.localizedMessage ?: str(R.string.msg_unknown_error)
+
+    // Latest refresh/selection wins: cancel superseded scans so stale results
+    // cannot overwrite newer state.
+    private var worldsJob: Job? = null
+    private var packsJob: Job? = null
+
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         if (throwable is CancellationException) return@CoroutineExceptionHandler
         Log.e("MainViewModel", "Unhandled coroutine error", throwable)
@@ -55,7 +70,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 isLoadingMods = false,
                 isSaving = false,
                 isImporting = false,
-                userMessage = "Unexpected error: ${throwable.localizedMessage ?: "Unknown error"}"
+                userMessage = str(R.string.msg_unexpected_error, errorText(throwable))
             )
         }
     }
@@ -149,7 +164,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshWorlds(forceRefresh: Boolean = false) {
-        viewModelScope.launch(exceptionHandler) {
+        worldsJob?.cancel()
+        worldsJob = viewModelScope.launch(exceptionHandler) {
             _uiState.update { it.copy(isLoadingWorlds = true) }
             val accessState = repository.evaluateStorageAccess()
             _uiState.update {
@@ -179,7 +195,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isLoadingWorlds = false,
-                            userMessage = "Failed to load worlds: ${error.localizedMessage}",
+                            userMessage = str(R.string.msg_load_worlds_failed, errorText(error)),
                             retryMessageAction = { refreshWorlds() }
                         )
                     }
@@ -218,19 +234,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadAllLocalPacks(forceRefresh: Boolean = false) {
-        viewModelScope.launch(exceptionHandler) {
+        packsJob?.cancel()
+        packsJob = viewModelScope.launch(exceptionHandler) {
             _uiState.update { it.copy(isLoadingMods = true) }
             try {
                 val accessState = repository.evaluateStorageAccess()
                 val (resResult, behResult, skinResult) = repository.loadAllLocalPacks(forceRefresh = forceRefresh)
-                _uiState.update {
-                    it.copy(
+                val firstError = resResult.exceptionOrNull()
+                    ?: behResult.exceptionOrNull() ?: skinResult.exceptionOrNull()
+                _uiState.update { state ->
+                    // Keep stale lists on refresh failure instead of blanking.
+                    state.copy(
                         isRootGranted = accessState.isRootGranted,
                         storageAccess = accessState,
-                        resourcePacks = resResult.getOrDefault(emptyList()),
-                        behaviorPacks = behResult.getOrDefault(emptyList()),
-                        skinPacks = skinResult.getOrDefault(emptyList()),
-                        isLoadingMods = false
+                        resourcePacks = staleOrFresh(resResult, state.resourcePacks),
+                        behaviorPacks = staleOrFresh(behResult, state.behaviorPacks),
+                        skinPacks = staleOrFresh(skinResult, state.skinPacks),
+                        isLoadingMods = false,
+                        userMessage = if (firstError != null) {
+                            str(R.string.msg_load_addons_failed, errorText(firstError))
+                        } else state.userMessage,
+                        retryMessageAction = if (firstError != null) {
+                            { loadAllLocalPacks(forceRefresh = true) }
+                        } else state.retryMessageAction
                     )
                 }
             } finally {
@@ -240,7 +266,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadPacksForWorld(world: MinecraftWorld, forceRefresh: Boolean = false) {
-        viewModelScope.launch(exceptionHandler) {
+        packsJob?.cancel()
+        packsJob = viewModelScope.launch(exceptionHandler) {
             _uiState.update { it.copy(isLoadingMods = true) }
             try {
                 val accessState = repository.evaluateStorageAccess()
@@ -259,20 +286,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     forceRefresh = forceRefresh
                 )
 
-                val firstError = resResult.exceptionOrNull() ?: behResult.exceptionOrNull()
-                _uiState.update {
-                    it.copy(
+                val firstError = resResult.exceptionOrNull()
+                    ?: behResult.exceptionOrNull() ?: skinResult.exceptionOrNull()
+                _uiState.update { state ->
+                    // Stale lists are only valid if still showing the same world;
+                    // otherwise active flags would belong to the previous world.
+                    val sameWorld = state.selectedWorld?.worldPath == world.worldPath
+                    state.copy(
                         isRootGranted = accessState.isRootGranted,
                         storageAccess = accessState,
-                        resourcePacks = resResult.getOrDefault(emptyList()),
-                        behaviorPacks = behResult.getOrDefault(emptyList()),
-                        skinPacks = skinResult.getOrDefault(emptyList()),
+                        resourcePacks = staleOrFresh(resResult, if (sameWorld) state.resourcePacks else emptyList()),
+                        behaviorPacks = staleOrFresh(behResult, if (sameWorld) state.behaviorPacks else emptyList()),
+                        skinPacks = staleOrFresh(skinResult, if (sameWorld) state.skinPacks else emptyList()),
                         isLoadingMods = false,
                         userMessage = if (firstError != null) {
-                            "Failed to scan some packs: ${firstError.localizedMessage}"
+                            str(R.string.msg_scan_some_packs_failed, errorText(firstError))
                         } else null,
                         retryMessageAction = if (firstError != null) {
-                            { loadPacksForWorld(world) }
+                            { loadPacksForWorld(world, forceRefresh = true) }
                         } else null
                     )
                 }
@@ -353,11 +384,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             result.fold(
                 onSuccess = {
                     updatePackActiveState(pack.packType, setOf(pack.folderName), willBeActive)
-                    val actionName = if (willBeActive) "Activated" else "Deactivated"
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            userMessage = "$actionName \"${pack.name}\""
+                            userMessage = str(
+                                if (willBeActive) R.string.msg_pack_enabled else R.string.msg_pack_disabled,
+                                pack.name
+                            )
                         )
                     }
                     refreshWorlds()
@@ -366,7 +399,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            userMessage = "Error updating pack: ${error.localizedMessage}",
+                            userMessage = str(
+                                if (willBeActive) R.string.msg_pack_enable_failed else R.string.msg_pack_disable_failed,
+                                pack.name, errorText(error)
+                            ),
                             retryMessageAction = { togglePackActive(pack) }
                         )
                     }
@@ -426,12 +462,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (behTargets.isNotEmpty()) {
                     updatePackActiveState(PackType.BEHAVIOR, behTargets.map { it.folderName }.toSet(), activate)
                 }
-                val action = if (activate) "Activated" else "Deactivated"
                 _uiState.update {
                     it.copy(
                         isSaving = false,
                         selectedPackKeys = emptySet(),
-                        userMessage = "$action ${targets.size} ${if (targets.size == 1) "pack" else "packs"} in ${world.name}"
+                        userMessage = plural(
+                            if (activate) R.plurals.msg_packs_enabled else R.plurals.msg_packs_disabled,
+                            targets.size, targets.size, world.name
+                        )
                     )
                 }
                 refreshWorlds()
@@ -439,7 +477,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update {
                     it.copy(
                         isSaving = false,
-                        userMessage = "Batch operation failed: ${failure.localizedMessage}",
+                        userMessage = str(R.string.msg_batch_update_failed, errorText(failure)),
                         retryMessageAction = { applyBatchAction(activate) }
                     )
                 }
@@ -473,9 +511,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             selectedPackKeys = state.selectedPackKeys - deletedKeys,
                             isSaving = false,
                             userMessage = if (targets.size == 1) {
-                                "Deleted \"${targets.first().name}\""
+                                str(R.string.msg_pack_deleted, targets.first().name)
                             } else {
-                                "Deleted ${targets.size} addons"
+                                plural(R.plurals.msg_deleted_addons, targets.size, targets.size)
                             }
                         )
                     }
@@ -485,7 +523,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            userMessage = "Failed to delete: ${error.localizedMessage}",
+                            userMessage = if (targets.size == 1) {
+                            str(R.string.msg_pack_delete_failed, targets.first().name, errorText(error))
+                        } else {
+                            plural(R.plurals.msg_packs_delete_failed, targets.size, targets.size, errorText(error))
+                        },
                             retryMessageAction = { deletePacks(targets) }
                         )
                     }
@@ -506,7 +548,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             isSaving = false,
                             selectedPackKeys = emptySet(),
-                            userMessage = "Exported ${targets.size} ${if (targets.size == 1) "addon" else "addons"}"
+                            userMessage = plural(R.plurals.msg_exported_count, targets.size, targets.size)
                         )
                     }
                 },
@@ -514,7 +556,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _uiState.update {
                         it.copy(
                             isSaving = false,
-                            userMessage = "Export failed: ${error.localizedMessage}"
+                            userMessage = str(R.string.msg_export_failed, errorText(error))
                         )
                     }
                 }
@@ -536,18 +578,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             val total = result.total()
             val message = if (total > 0) {
-                buildString {
-                    append("Imported ")
-                    val parts = buildList {
-                        if (result.resourcePacks > 0) add("${result.resourcePacks} RP")
-                        if (result.behaviorPacks > 0) add("${result.behaviorPacks} BP")
-                        if (result.skinPacks > 0) add("${result.skinPacks} SP")
-                        if (result.worlds > 0) add("${result.worlds} ${if (result.worlds == 1) "World" else "Worlds"}")
+                val parts = buildList {
+                    if (result.resourcePacks > 0) add("${result.resourcePacks} RP")
+                    if (result.behaviorPacks > 0) add("${result.behaviorPacks} BP")
+                    if (result.skinPacks > 0) add("${result.skinPacks} SP")
+                    if (result.worlds > 0) {
+                        add(plural(R.plurals.worlds_detected_count, result.worlds, result.worlds))
                     }
-                    append(parts.joinToString(", "))
                 }
+                str(R.string.msg_imported_summary, parts.joinToString(", "))
             } else {
-                result.warnings.firstOrNull() ?: "No valid Bedrock packs or worlds found in archive"
+                result.warnings.firstOrNull() ?: str(R.string.msg_import_none)
             }
             _uiState.update {
                 it.copy(
@@ -615,7 +656,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val requested = ShizukuBackend.requestPermission()
         if (!requested) {
             _uiState.update {
-                it.copy(userMessage = "Shizuku is not running or permission cannot be requested right now.")
+                it.copy(userMessage = str(R.string.msg_shizuku_not_running))
             }
         } else {
             refreshWorldsAndLocalPacks(forceRefresh = true)
@@ -624,5 +665,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearUserMessage() {
         _uiState.update { it.copy(userMessage = null, retryMessageAction = null) }
+    }
+
+    companion object {
+        /** Fresh list on success; previous (stale) list on failure. */
+        internal fun <T> staleOrFresh(result: Result<List<T>>, stale: List<T>): List<T> =
+            result.getOrDefault(stale)
     }
 }

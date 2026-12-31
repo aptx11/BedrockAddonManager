@@ -16,7 +16,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import okhttp3.Cache
+import okhttp3.CacheControl
 import okhttp3.Call
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -62,22 +65,15 @@ object CurseForgeClient {
     private const val HTTP_CACHE_SIZE_BYTES = 15L * 1024L * 1024L // 15 MB
     private const val METADATA_MAX_AGE_SECONDS = 10 * 60 // 10 minutes
     private const val DEFAULT_MAX_AGE_SECONDS = 2 * 60 // 2 minutes
+    private const val MAX_PARALLEL_FILTER_REQUESTS = 4
 
     private val cacheHeaderInterceptor = Interceptor { chain ->
         val request = chain.request()
         val response = chain.proceed(request)
         if (request.method == "GET" && response.isSuccessful) {
             val serverCacheControl = response.header("Cache-Control")
-            if (serverCacheControl.isNullOrBlank() ||
-                serverCacheControl.contains("no-store", ignoreCase = true) ||
-                serverCacheControl.contains("no-cache", ignoreCase = true)
-            ) {
-                val path = request.url.encodedPath
-                val maxAge = if (path.contains("/categories") || path.endsWith("/versions")) {
-                    METADATA_MAX_AGE_SECONDS
-                } else {
-                    DEFAULT_MAX_AGE_SECONDS
-                }
+            val maxAge = cacheMaxAgeSeconds(request.url.encodedPath, serverCacheControl)
+            if (maxAge != null) {
                 response.newBuilder()
                     .removeHeader("Pragma")
                     .header("Cache-Control", "public, max-age=$maxAge")
@@ -87,6 +83,25 @@ object CurseForgeClient {
             }
         } else {
             response
+        }
+    }
+
+    /**
+     * Max-age to stamp on a successful GET response, or null to keep the
+     * server's own Cache-Control. Responses the server marks no-store /
+     * no-cache / private (or leaves unmarked) get a short client-side TTL so
+     * the disk cache is actually usable; explicit public caching is kept.
+     */
+    internal fun cacheMaxAgeSeconds(path: String, serverCacheControl: String?): Int? {
+        val rewrite = serverCacheControl.isNullOrBlank() ||
+            serverCacheControl.contains("no-store", ignoreCase = true) ||
+            serverCacheControl.contains("no-cache", ignoreCase = true) ||
+            serverCacheControl.contains("private", ignoreCase = true)
+        if (!rewrite) return null
+        return if (path.contains("/categories") || path.endsWith("/versions")) {
+            METADATA_MAX_AGE_SECONDS
+        } else {
+            DEFAULT_MAX_AGE_SECONDS
         }
     }
 
@@ -123,19 +138,30 @@ object CurseForgeClient {
 
     fun isConfigured(): Boolean = apiKey.isNotBlank()
 
-    private fun parseRetryAfter(headers: okhttp3.Headers): Int {
-        val retryAfter = headers["Retry-After"]?.trim() ?: return 60
+    private fun parseRetryAfter(headers: okhttp3.Headers): Int =
+        parseRetryAfterValue(headers["Retry-After"], System.currentTimeMillis())
+
+    internal fun parseRetryAfterValue(value: String?, nowMs: Long): Int {
+        val retryAfter = value?.trim() ?: return 60
         retryAfter.toIntOrNull()?.let { seconds ->
             return seconds.coerceAtLeast(1)
         }
         return try {
             val targetInstant = ZonedDateTime.parse(retryAfter, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()
-            val diffSeconds = (targetInstant.toEpochMilli() - System.currentTimeMillis()) / 1000L
+            val diffSeconds = (targetInstant.toEpochMilli() - nowMs) / 1000L
             if (diffSeconds > 0) diffSeconds.toInt() else 60
         } catch (_: DateTimeParseException) {
             60
         }
     }
+
+    private fun apiRequest(url: HttpUrl, forceNetwork: Boolean = false): Request =
+        Request.Builder()
+            .url(url)
+            .addHeader("x-api-key", apiKey)
+            .addHeader("Accept", "application/json")
+            .apply { if (forceNetwork) cacheControl(CacheControl.FORCE_NETWORK) }
+            .build()
 
     private fun checkHttpError(response: Response): IOException? {
         val code = response.code
@@ -234,23 +260,29 @@ object CurseForgeClient {
         index: Int,
         pageSize: Int,
         sortField: String,
-        sortOrder: String
+        sortOrder: String,
+        forceNetwork: Boolean = false
     ): ContentSearchResponse {
         val cats = categoryIds.ifEmpty { listOf(0) }
         val versions = gameVersions.ifEmpty { listOf(null) }
 
         if (cats.size == 1 && versions.size == 1) {
-            return requestSearch(query, classId, cats[0], versions[0], index, pageSize, sortField, sortOrder)
+            return requestSearch(query, classId, cats[0], versions[0], index, pageSize, sortField, sortOrder, forceNetwork)
         }
 
         val fetchSize = (index + pageSize).coerceAtMost(10000)
         val fetchIndex = 0
 
         return coroutineScope {
+            // Bound fan-out so many selected filters cannot fire dozens of
+            // parallel requests (and trip the rate limiter) at once.
+            val semaphore = Semaphore(MAX_PARALLEL_FILTER_REQUESTS)
             val deferred = cats.flatMap { cat ->
                 versions.map { ver ->
                     async(Dispatchers.IO) {
-                        requestSearch(query, classId, cat, ver, fetchIndex, fetchSize, sortField, sortOrder)
+                        semaphore.withPermit {
+                            requestSearch(query, classId, cat, ver, fetchIndex, fetchSize, sortField, sortOrder, forceNetwork)
+                        }
                     }
                 }
             }
@@ -296,7 +328,8 @@ object CurseForgeClient {
         index: Int,
         pageSize: Int,
         sortField: String,
-        sortOrder: String
+        sortOrder: String,
+        forceNetwork: Boolean = false
     ): ContentSearchResponse {
         val url = buildBaseUrl("/v1/mods/search").newBuilder()
             .addQueryParameter("gameId", GAME_ID_MINECRAFT.toString())
@@ -312,40 +345,22 @@ object CurseForgeClient {
             }
             .build()
 
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("x-api-key", apiKey)
-            .addHeader("Accept", "application/json")
-            .build()
-
-        return executeRequest(request, ContentSearchResponse::class.java)
+        return executeRequest(apiRequest(url, forceNetwork), ContentSearchResponse::class.java)
     }
 
-    suspend fun getCategories(): List<ContentCategory> {
+    suspend fun getCategories(forceNetwork: Boolean = false): List<ContentCategory> {
         val url = buildBaseUrl("/v1/categories").newBuilder()
             .addQueryParameter("gameId", GAME_ID_MINECRAFT.toString())
             .build()
 
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("x-api-key", apiKey)
-            .addHeader("Accept", "application/json")
-            .build()
-
-        val response = executeRequest(request, CategoryListResponse::class.java)
+        val response = executeRequest(apiRequest(url, forceNetwork), CategoryListResponse::class.java)
         return response.dataSafe
     }
 
-    suspend fun getGameVersions(): List<String> {
+    suspend fun getGameVersions(forceNetwork: Boolean = false): List<String> {
         val url = buildBaseUrl("/v1/games/$GAME_ID_MINECRAFT/versions")
 
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("x-api-key", apiKey)
-            .addHeader("Accept", "application/json")
-            .build()
-
-        val response = executeRequest(request, VersionListResponse::class.java)
+        val response = executeRequest(apiRequest(url, forceNetwork), VersionListResponse::class.java)
         val versions = response.dataSafe.firstOrNull()?.versions ?: emptyList()
         return versions.sortedWith(SemVerComparator())
     }
@@ -374,57 +389,34 @@ object CurseForgeClient {
         }
     }
 
-    suspend fun getContentDescription(contentId: Int): String {
+    suspend fun getContentDescription(contentId: Int, forceNetwork: Boolean = false): String {
         val url = buildBaseUrl("/v1/mods/$contentId/description")
 
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("x-api-key", apiKey)
-            .addHeader("Accept", "application/json")
-            .build()
-
-        val response = executeRequest(request, StringResponse::class.java)
+        val response = executeRequest(apiRequest(url, forceNetwork), StringResponse::class.java)
         return response.data ?: ""
     }
 
-    suspend fun getModFiles(modId: Int, index: Int, pageSize: Int): ModFilesResponse {
+    suspend fun getModFiles(modId: Int, index: Int, pageSize: Int, forceNetwork: Boolean = false): ModFilesResponse {
         val url = buildBaseUrl("/v1/mods/$modId/files").newBuilder()
             .addQueryParameter("index", index.toString())
             .addQueryParameter("pageSize", pageSize.toString())
             .build()
 
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("x-api-key", apiKey)
-            .addHeader("Accept", "application/json")
-            .build()
-
-        return executeRequest(request, ModFilesResponse::class.java)
+        return executeRequest(apiRequest(url, forceNetwork), ModFilesResponse::class.java)
     }
 
-    suspend fun getModDetails(modId: Int): Content {
+    suspend fun getModDetails(modId: Int, forceNetwork: Boolean = false): Content {
         val url = buildBaseUrl("/v1/mods/$modId")
 
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("x-api-key", apiKey)
-            .addHeader("Accept", "application/json")
-            .build()
-
-        val response = executeRequest<ModResponse>(request, ModResponse::class.java)
+        val response = executeRequest<ModResponse>(apiRequest(url, forceNetwork), ModResponse::class.java)
         return response.data ?: throw IOException("Mod $modId not found")
     }
 
     suspend fun getFileDownloadUrl(modId: Int, fileId: Int): String? {
+        // Download URLs can expire; never serve one from the HTTP cache.
         val url = buildBaseUrl("/v1/mods/$modId/files/$fileId/download-url")
 
-        val request = Request.Builder()
-            .url(url)
-            .addHeader("x-api-key", apiKey)
-            .addHeader("Accept", "application/json")
-            .build()
-
-        val response = executeRequest(request, StringResponse::class.java)
+        val response = executeRequest(apiRequest(url, forceNetwork = true), StringResponse::class.java)
         return response.data
     }
 }

@@ -5,6 +5,9 @@ import android.util.Log
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.bedrock.addonsmanager.R
+import com.bedrock.addonsmanager.core.curseforge.CurseForgeApiException
+import com.bedrock.addonsmanager.core.curseforge.CurseForgeErrorKind
 import com.bedrock.addonsmanager.core.curseforge.CurseForgeRepository
 import com.bedrock.addonsmanager.core.curseforge.model.Content
 import com.bedrock.addonsmanager.core.curseforge.model.ContentFile
@@ -38,8 +41,9 @@ class CurseForgeDetailViewModel(application: Application) : AndroidViewModel(app
         val files: List<ContentFile> = emptyList(),
         val isLoading: Boolean = false,
         val error: String? = null,
+        val errorKind: CurseForgeErrorKind? = null,
+        val retryAfterSeconds: Int? = null,
         val downloadingFileId: Int? = null,
-        val downloadProgress: Int = 0,
         val installResult: InstallResult? = null,
         val installError: String? = null,
         val thirdPartyDownloadDisabled: Boolean = false,
@@ -55,8 +59,15 @@ class CurseForgeDetailViewModel(application: Application) : AndroidViewModel(app
                 isLoading = false,
                 downloadingFileId = null,
                 installInProgress = false,
-                error = if (it.content == null) throwable.localizedMessage else it.error,
-                installError = if (it.installInProgress) throwable.localizedMessage else it.installError
+                error = if (it.content == null) {
+                    getApplication<Application>().getString(R.string.msg_cf_detail_failed_generic)
+                } else it.error,
+                installError = if (it.installInProgress) {
+                    getApplication<Application>().getString(
+                        R.string.msg_cf_install_failed,
+                        throwable.localizedMessage ?: ""
+                    )
+                } else it.installError
             )
         }
     }
@@ -64,61 +75,74 @@ class CurseForgeDetailViewModel(application: Application) : AndroidViewModel(app
     private val _uiState = MutableStateFlow(UiState())
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
 
+    // Separate flow so per-tick progress updates only recompose the download
+    // bar / downloading file row, not the whole detail screen.
+    private val _downloadProgress = MutableStateFlow(0)
+    val downloadProgress: StateFlow<Int> = _downloadProgress.asStateFlow()
+
     private var loadedContentId: Int? = null
     private var activeCancellationToken: CancellationToken? = null
     private var activeDownloadJob: Job? = null
+    private var loadJob: Job? = null
 
     fun loadContent(contentId: Int, forceRefresh: Boolean = false) {
         if (!forceRefresh && loadedContentId == contentId && _uiState.value.content != null) return
-        if (forceRefresh) {
-            repository.invalidateModDetails(contentId)
-        }
         val isNewContent = loadedContentId != contentId
         loadedContentId = contentId
-
-        viewModelScope.launch(exceptionHandler) {
+        if (isNewContent) {
+            // A download for the previous content must not land in this state.
+            activeCancellationToken?.cancel()
+            activeDownloadJob?.cancel()
+        }
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch(exceptionHandler) {
             _uiState.update {
                 if (isNewContent) {
                     UiState(isLoading = true)
                 } else {
-                    it.copy(isLoading = true, error = null)
+                    it.copy(isLoading = true, error = null, errorKind = null, retryAfterSeconds = null)
                 }
             }
 
             var content: Content? = null
             var description: String? = null
-            var files: List<ContentFile> = emptyList()
-            var errorMsg: String? = null
+            var files: List<ContentFile>? = null
+            var loadError: Throwable? = null
 
             coroutineScope {
-                val contentDeferred = async { repository.getModDetails(contentId) }
-                val descriptionDeferred = async { repository.getContentDescription(contentId) }
-                val filesDeferred = async { repository.getModFiles(contentId, 0, 50) }
+                val contentDeferred = async { repository.getModDetails(contentId, forceRefresh) }
+                val descriptionDeferred = async { repository.getContentDescription(contentId, forceRefresh) }
+                val filesDeferred = async { repository.getModFiles(contentId, 0, 50, forceRefresh) }
 
                 contentDeferred.await().fold(
                     onSuccess = { content = it },
-                    onFailure = { errorMsg = it.localizedMessage }
+                    onFailure = { loadError = it }
                 )
                 descriptionDeferred.await().fold(
                     onSuccess = { description = it },
-                    onFailure = { /* Non-critical */ }
+                    onFailure = { /* Keep stale description on refresh failure */ }
                 )
                 filesDeferred.await().fold(
                     onSuccess = { files = it.dataSafe.distinctBy { file -> file.id } },
-                    onFailure = { /* Non-critical */ }
+                    onFailure = { /* Keep stale files on refresh failure */ }
                 )
             }
 
-            val videoIds = extractYouTubeIds(description ?: "")
-
-            _uiState.update {
-                it.copy(
-                    content = content,
-                    descriptionHtml = description,
-                    files = files,
+            _uiState.update { state ->
+                val effectiveContent = content ?: state.content
+                val effectiveDescription = description ?: state.descriptionHtml
+                val apiEx = loadError as? CurseForgeApiException
+                state.copy(
+                    content = effectiveContent,
+                    descriptionHtml = effectiveDescription,
+                    files = files ?: state.files,
                     isLoading = false,
-                    error = if (content == null) errorMsg ?: "Failed to load mod" else null,
-                    videoIds = videoIds
+                    error = if (effectiveContent == null && loadError != null) {
+                        getApplication<Application>().getString(R.string.msg_cf_detail_failed_generic)
+                    } else null,
+                    errorKind = if (effectiveContent == null) apiEx?.kind else null,
+                    retryAfterSeconds = if (effectiveContent == null) apiEx?.retryAfterSeconds else null,
+                    videoIds = extractYouTubeIds(effectiveDescription ?: "")
                 )
             }
         }
@@ -132,10 +156,10 @@ class CurseForgeDetailViewModel(application: Application) : AndroidViewModel(app
         activeCancellationToken = cancellationToken
 
         activeDownloadJob = viewModelScope.launch(exceptionHandler) {
+            _downloadProgress.value = 0
             _uiState.update {
                 it.copy(
                     downloadingFileId = file.id,
-                    downloadProgress = 0,
                     installResult = null,
                     installError = null,
                     thirdPartyDownloadDisabled = false,
@@ -146,35 +170,39 @@ class CurseForgeDetailViewModel(application: Application) : AndroidViewModel(app
             val result = installer.downloadAndInstall(
                 file = file,
                 progress = { progress ->
-                    _uiState.update { it.copy(downloadProgress = progress) }
+                    _downloadProgress.value = progress
                 },
                 cancellationToken = cancellationToken
             )
 
             result.fold(
                 onSuccess = { installResult ->
+                    _downloadProgress.value = 100
                     _uiState.update {
                         it.copy(
                             downloadingFileId = null,
-                            downloadProgress = 100,
                             installResult = installResult,
                             installInProgress = false
                         )
                     }
                 },
                 onFailure = { error ->
+                    _downloadProgress.value = 0
                     val isCancelled = error is CancellationException
                     val isDisabled = error is ThirdPartyDownloadDisabledException
                     _uiState.update {
                         it.copy(
                             downloadingFileId = null,
-                            downloadProgress = 0,
-                            installInProgress = false,
+                                    installInProgress = false,
                             thirdPartyDownloadDisabled = isDisabled,
                             installError = when {
-                                isCancelled -> "Download cancelled"
+                                isCancelled -> getApplication<Application>()
+                                    .getString(R.string.msg_cf_download_cancelled)
                                 isDisabled -> null
-                                else -> error.localizedMessage ?: "Install failed"
+                                else -> getApplication<Application>().getString(
+                                    R.string.msg_cf_install_failed,
+                                    error.localizedMessage ?: ""
+                                )
                             }
                         )
                     }
@@ -186,12 +214,12 @@ class CurseForgeDetailViewModel(application: Application) : AndroidViewModel(app
     fun cancelDownload() {
         activeCancellationToken?.cancel()
         activeDownloadJob?.cancel()
+        _downloadProgress.value = 0
         _uiState.update {
             it.copy(
                 downloadingFileId = null,
-                downloadProgress = 0,
                 installInProgress = false,
-                installError = "Download cancelled"
+                installError = getApplication<Application>().getString(R.string.msg_cf_download_cancelled)
             )
         }
     }
@@ -210,21 +238,26 @@ class CurseForgeDetailViewModel(application: Application) : AndroidViewModel(app
         loadedContentId?.let { loadContent(it, forceRefresh = true) }
     }
 
-    private fun extractYouTubeIds(html: String): List<String> {
-        if (html.isBlank()) return emptyList()
-        val ids = mutableListOf<String>()
-        val patterns = listOf(
+    private fun extractYouTubeIds(html: String): List<String> = Companion.extractYouTubeIds(html)
+
+    companion object {
+        private val YOUTUBE_PATTERNS = listOf(
             Regex("""youtube(?:-nocookie)?\.com/embed/([a-zA-Z0-9_-]{11})"""),
             Regex("""youtube\.com/watch\?v=([a-zA-Z0-9_-]{11})"""),
             Regex("""youtu\.be/([a-zA-Z0-9_-]{11})""")
         )
-        for (pattern in patterns) {
-            pattern.findAll(html).forEach { match ->
-                val id = match.groupValues[1]
-                if (id.isNotBlank() && id !in ids) ids.add(id)
+
+        internal fun extractYouTubeIds(html: String): List<String> {
+            if (html.isBlank()) return emptyList()
+            val ids = mutableListOf<String>()
+            for (pattern in YOUTUBE_PATTERNS) {
+                pattern.findAll(html).forEach { match ->
+                    val id = match.groupValues[1]
+                    if (id.isNotBlank() && id !in ids) ids.add(id)
+                }
             }
+            return ids
         }
-        return ids
     }
 
     override fun onCleared() {

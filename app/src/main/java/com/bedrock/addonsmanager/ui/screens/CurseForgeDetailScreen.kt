@@ -12,14 +12,12 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material.icons.Icons
@@ -27,6 +25,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -117,11 +119,11 @@ fun CurseForgeDetailScreen(
     val content = uiState.content
     val descriptionHtml = uiState.descriptionHtml
     val files = uiState.files
-    val screenshots = content?.screenshotsSafe ?: emptyList()
+    val screenshots = remember(content) { content?.screenshotsSafe?.distinctBy { it.id } ?: emptyList() }
     val videoIds = uiState.videoIds
     val downloadingFileId = uiState.downloadingFileId
-    val downloadProgress = uiState.downloadProgress
-    var selectedTab by remember(contentId) { mutableIntStateOf(0) }
+    val downloadProgressState = viewModel.downloadProgress.collectAsStateWithLifecycle()
+    var selectedTab by rememberSaveable(contentId) { mutableIntStateOf(0) }
 
     val onVideoClick = { videoId: String ->
         selectedVideoId = videoId
@@ -204,7 +206,7 @@ fun CurseForgeDetailScreen(
                         ) {
                             Text(
                                 text = stringResource(
-                                    if (uiState.downloadProgress >= 75) R.string.cf_detail_extracting
+                                    if (downloadProgressState.value >= 75) R.string.cf_detail_extracting
                                     else R.string.cf_detail_downloading
                                 ),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -216,7 +218,7 @@ fun CurseForgeDetailScreen(
                                 horizontalArrangement = Arrangement.spacedBy(AppSpacing.sm)
                             ) {
                                 Text(
-                                    text = "${uiState.downloadProgress}%",
+                                    text = "${downloadProgressState.value}%",
                                     style = MaterialTheme.typography.bodyMedium.tabular(),
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.primary
@@ -235,7 +237,7 @@ fun CurseForgeDetailScreen(
                             }
                         }
                         LinearProgressIndicator(
-                            progress = { (uiState.downloadProgress / 100f).coerceIn(0f, 1f) },
+                            progress = { (downloadProgressState.value / 100f).coerceIn(0f, 1f) },
                             color = MaterialTheme.colorScheme.primary,
                             trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                             modifier = Modifier
@@ -256,7 +258,18 @@ fun CurseForgeDetailScreen(
                 AppErrorState(
                     icon = Icons.Default.CloudOff,
                     title = stringResource(R.string.cf_detail_load_error),
-                    message = uiState.error ?: stringResource(R.string.cf_detail_load_error),
+                    message = when (uiState.errorKind) {
+                        com.bedrock.addonsmanager.core.curseforge.CurseForgeErrorKind.NO_INTERNET ->
+                            stringResource(R.string.cf_error_offline_body)
+                        com.bedrock.addonsmanager.core.curseforge.CurseForgeErrorKind.RATE_LIMITED ->
+                            stringResource(
+                                R.string.cf_error_rate_limit_body,
+                                uiState.retryAfterSeconds ?: 60
+                            )
+                        com.bedrock.addonsmanager.core.curseforge.CurseForgeErrorKind.API_KEY_MISSING ->
+                            stringResource(R.string.cf_error_api_key_body)
+                        else -> uiState.error ?: stringResource(R.string.cf_detail_load_error)
+                    },
                     onRetry = { viewModel.retry() },
                     modifier = Modifier.padding(innerPadding)
                 )
@@ -337,7 +350,7 @@ fun CurseForgeDetailScreen(
                             1 -> FilesTab(
                                 files = files,
                                 downloadingFileId = downloadingFileId,
-                                downloadProgress = downloadProgress,
+                                downloadProgress = { downloadProgressState.value },
                                 onFileClick = onFileClick
                             )
                             2 -> GalleryTab(
@@ -438,6 +451,7 @@ fun ModHeroCard(
     onInstallLatest: () -> Unit,
     onViewFiles: () -> Unit
 ) {
+    val context = LocalContext.current
     val heroShape = MaterialTheme.shapes.large.copy(
         topStart = CornerSize(0.dp),
         topEnd = CornerSize(0.dp)
@@ -468,12 +482,14 @@ fun ModHeroCard(
                 ) {
                     if (content.logo?.thumbnailUrl != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(LocalContext.current)
-                                .data(content.logo.thumbnailUrl)
-                                .size(204, 204)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = content.name,
+                            model = remember(content.logo.thumbnailUrl) {
+                                ImageRequest.Builder(context)
+                                    .data(content.logo.thumbnailUrl)
+                                    .size(204, 204)
+                                    .crossfade(true)
+                                    .build()
+                            },
+                            contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -535,13 +551,16 @@ fun ModHeroCard(
             }
 
             if (isExpanded) {
-                if (content.categoriesSafe.isNotEmpty()) {
+                val heroCategories = remember(content.categoriesSafe) {
+                    content.categoriesSafe.distinctBy { it.id }.take(4)
+                }
+                if (heroCategories.isNotEmpty()) {
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         items(
-                            items = content.categoriesSafe.take(4),
+                            items = heroCategories,
                             key = { it.id },
                             contentType = { "category_badge" }
                         ) { cat ->
@@ -598,7 +617,7 @@ fun ModHeroCard(
                     )
                     content.dateModified?.let { date ->
                         val shortDate = remember(date) {
-                            date.split("T").firstOrNull() ?: date
+                            formatIsoDateShort(date)
                         }
                         MetricTile(
                             modifier = Modifier.weight(1f),
@@ -748,7 +767,9 @@ fun DescriptionTab(html: String?) {
             }
         }
     } else {
-        val themedHtml = remember(html, backgroundColor, surfaceColor, textColor, headingColor, linkColor, borderColor) {
+        val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+        val fontScale = LocalDensity.current.fontScale
+        val themedHtml = remember(html, backgroundColor, surfaceColor, textColor, headingColor, linkColor, borderColor, isRtl) {
             processHtmlForTheme(
                 html = html,
                 bgColor = backgroundColor.toHexString(),
@@ -756,9 +777,13 @@ fun DescriptionTab(html: String?) {
                 textColor = textColor.toHexString(),
                 headingColor = headingColor.toHexString(),
                 linkColor = linkColor.toHexString(),
-                borderColor = borderColor.toHexString()
+                borderColor = borderColor.toHexString(),
+                isRtl = isRtl
             )
         }
+        // Guard against AndroidView.update reloading (and resetting scroll)
+        // on every recomposition; only reload when the HTML actually changes.
+        val lastLoadedHtml = remember { mutableStateOf<String?>(null) }
 
         AndroidView(
             factory = { ctx ->
@@ -766,8 +791,10 @@ fun DescriptionTab(html: String?) {
                     settings.javaScriptEnabled = false
                     settings.loadWithOverviewMode = true
                     settings.useWideViewPort = false
-                    settings.setSupportZoom(false)
+                    settings.setSupportZoom(true)
+                    settings.builtInZoomControls = true
                     settings.displayZoomControls = false
+                    settings.textZoom = (fontScale * 100).toInt().coerceIn(50, 300)
                     settings.domStorageEnabled = true
                     setBackgroundColor(0)
 
@@ -781,11 +808,16 @@ fun DescriptionTab(html: String?) {
                             return false
                         }
                     }
+                    lastLoadedHtml.value = themedHtml
                     loadDataWithBaseURL("https://www.curseforge.com", themedHtml, "text/html", "UTF-8", null)
                 }
             },
             update = { webView ->
-                webView.loadDataWithBaseURL("https://www.curseforge.com", themedHtml, "text/html", "UTF-8", null)
+                webView.settings.textZoom = (fontScale * 100).toInt().coerceIn(50, 300)
+                if (lastLoadedHtml.value != themedHtml) {
+                    lastLoadedHtml.value = themedHtml
+                    webView.loadDataWithBaseURL("https://www.curseforge.com", themedHtml, "text/html", "UTF-8", null)
+                }
             },
             modifier = Modifier
                 .fillMaxSize()
@@ -798,7 +830,7 @@ fun DescriptionTab(html: String?) {
 fun FilesTab(
     files: List<ContentFile>,
     downloadingFileId: Int?,
-    downloadProgress: Int,
+    downloadProgress: () -> Int,
     onFileClick: (ContentFile) -> Unit
 ) {
     if (files.isEmpty()) {
@@ -844,7 +876,7 @@ fun FilesTab(
                 FileItemCard(
                     file = file,
                     isDownloading = downloadingFileId == file.id,
-                    downloadProgress = if (downloadingFileId == file.id) downloadProgress else 0,
+                    downloadProgress = if (downloadingFileId == file.id) downloadProgress() else 0,
                     onClick = { onFileClick(file) },
                     modifier = Modifier.animateItem()
                 )
@@ -900,7 +932,7 @@ fun FileItemCard(
                 },
                 headlineContent = {
                     Text(
-                        text = file.displayName ?: file.fileName ?: "File ${file.id}",
+                        text = file.displayName ?: file.fileName ?: stringResource(R.string.cf_detail_file_fallback, file.id),
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -924,12 +956,12 @@ fun FileItemCard(
 
                             file.fileDate?.let { date ->
                                 val shortDate = remember(date) {
-                                    date.split("T").firstOrNull() ?: date
+                                    formatIsoDateShort(date)
                                 }
                                 Text(
                                     text = shortDate,
                                     style = MaterialTheme.typography.bodySmall.tabular(),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -997,7 +1029,8 @@ fun FileItemCard(
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                                 ),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Download,
@@ -1126,12 +1159,15 @@ fun ScreenshotItem(imageUrl: String, title: String?) {
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (imageUrl.isNotBlank()) {
+                val context = LocalContext.current
                 AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(imageUrl)
-                        .size(560, 340)
-                        .crossfade(true)
-                        .build(),
+                    model = remember(imageUrl) {
+                        ImageRequest.Builder(context)
+                            .data(imageUrl)
+                            .size(560, 340)
+                            .crossfade(true)
+                            .build()
+                    },
                     contentDescription = title ?: stringResource(R.string.cd_screenshot),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -1174,13 +1210,16 @@ fun VideoThumbnail(videoId: String, onClick: () -> Unit) {
             .clickable(onClick = onClick)
     ) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val context = LocalContext.current
             AsyncImage(
-                model = ImageRequest.Builder(LocalContext.current)
-                    .data("https://img.youtube.com/vi/$videoId/hqdefault.jpg")
-                    .size(560, 340)
-                    .crossfade(true)
-                    .build(),
-                contentDescription = stringResource(R.string.cd_youtube_preview),
+                model = remember(videoId) {
+                    ImageRequest.Builder(context)
+                        .data("https://img.youtube.com/vi/$videoId/hqdefault.jpg")
+                        .size(560, 340)
+                        .crossfade(true)
+                        .build()
+                },
+                contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
@@ -1316,7 +1355,7 @@ fun FilePickerBottomSheet(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = file.displayName ?: file.fileName ?: "File ${file.id}",
+                        text = file.displayName ?: file.fileName ?: stringResource(R.string.cf_detail_file_fallback, file.id),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1470,6 +1509,14 @@ private fun Color.toHexString(): String {
  * Wraps HTML content with theme-aware CSS and turns YouTube iframes or bare YouTube links
  * into crisp clickable video preview cards without double-matching nested attributes.
  */
+private val YOUTUBE_IFRAME_REGEX = Regex(
+    """<iframe[^>]*src=["'][^"']*youtube(?:-nocookie)?\.com/embed/([a-zA-Z0-9_-]{11})[^"']*["'][^>]*>.*?</iframe>""",
+    RegexOption.IGNORE_CASE
+)
+private val YOUTUBE_BARE_URL_REGEX = Regex(
+    """(?<![="'/])https?://(?:www\.)?(?:youtube\.com/watch\?v=|youtu\.be/)([a-zA-Z0-9_-]{11})[^\s<"']*"""
+)
+
 private fun processHtmlForTheme(
     html: String,
     bgColor: String,
@@ -1477,7 +1524,8 @@ private fun processHtmlForTheme(
     textColor: String,
     headingColor: String,
     linkColor: String,
-    borderColor: String
+    borderColor: String,
+    isRtl: Boolean = false
 ): String {
     fun buildVideoCardHtml(videoId: String): String = """
         <div class="youtube-card">
@@ -1491,21 +1539,17 @@ private fun processHtmlForTheme(
     """.trimIndent()
 
     // 1. Replace YouTube iframes with clickable video cards
-    var processedHtml = html.replace(
-        Regex("""<iframe[^>]*src=["'][^"']*youtube(?:-nocookie)?\.com/embed/([a-zA-Z0-9_-]{11})[^"']*["'][^>]*>.*?</iframe>""", RegexOption.IGNORE_CASE)
-    ) { match ->
+    var processedHtml = html.replace(YOUTUBE_IFRAME_REGEX) { match ->
         buildVideoCardHtml(match.groupValues[1])
     }
 
     // 2. Replace bare YouTube watch/short URLs NOT already inside an HTML attribute (href="..." or src="...")
-    processedHtml = processedHtml.replace(
-        Regex("""(?<![="'/])https?://(?:www\.)?(?:youtube\.com/watch\?v=|youtu\.be/)([a-zA-Z0-9_-]{11})[^\s<"']*""")
-    ) { match ->
+    processedHtml = processedHtml.replace(YOUTUBE_BARE_URL_REGEX) { match ->
         buildVideoCardHtml(match.groupValues[1])
     }
 
     return """<!DOCTYPE html>
-<html>
+<html lang="${Locale.getDefault().language}" dir="${if (isRtl) "rtl" else "ltr"}">
 <head>
 <meta name='viewport' content='width=device-width, initial-scale=1.0, maximum-scale=3.0'/>
 <style>
@@ -1552,7 +1596,7 @@ blockquote {
     margin: 12px 0;
     padding: 10px 14px;
     background-color: $surfaceColor;
-    border-left: 3px solid $linkColor;
+    border-inline-start: 3px solid $linkColor;
     border-radius: 6px;
 }
 pre, code {
@@ -1586,7 +1630,7 @@ th {
 td, th {
     border: 1px solid $borderColor;
     padding: 8px 10px;
-    text-align: left;
+    text-align: start;
 }
 .youtube-card {
     margin: 14px 0;
