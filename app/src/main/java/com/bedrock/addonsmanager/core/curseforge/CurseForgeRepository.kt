@@ -8,7 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Collections
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -29,6 +29,8 @@ class CurseForgeRepository(private val client: CurseForgeClient = CurseForgeClie
         private const val MOD_DETAILS_TTL_MS = 5 * 60 * 1000L // 5 minutes
         private const val SEARCH_TTL_MS = 3 * 60 * 1000L // 3 minutes
         private const val MAX_SEARCH_CACHE_ENTRIES = 24
+        private const val MAX_DETAIL_CACHE_ENTRIES = 32
+        private val WHITESPACE_REGEX = Regex("\\s+")
 
         /** Shared repository instance so Browse & Detail screens share caches seamlessly. */
         val shared: CurseForgeRepository by lazy { CurseForgeRepository() }
@@ -36,20 +38,27 @@ class CurseForgeRepository(private val client: CurseForgeClient = CurseForgeClie
 
     private val categoriesCache = AtomicReference<CacheEntry<List<ContentCategory>>?>(null)
     private val gameVersionsCache = AtomicReference<CacheEntry<List<String>>?>(null)
-    private val modDetailsCache = ConcurrentHashMap<Int, CacheEntry<Content>>()
-    private val descriptionCache = ConcurrentHashMap<Int, CacheEntry<String>>()
-    private val modFilesCache = ConcurrentHashMap<Int, CacheEntry<ModFilesResponse>>()
+    private val modDetailsCache = boundedLruCache<Int, Content>(MAX_DETAIL_CACHE_ENTRIES)
+    private val descriptionCache = boundedLruCache<Int, String>(MAX_DETAIL_CACHE_ENTRIES)
+    // Keyed by (modId, pageSize) so a different page size never reuses a
+    // truncated first page.
+    private val modFilesCache = boundedLruCache<Pair<Int, Int>, ModFilesResponse>(MAX_DETAIL_CACHE_ENTRIES)
+    private val searchCache = boundedLruCache<String, ContentSearchResponse>(MAX_SEARCH_CACHE_ENTRIES)
 
-    private val searchCache: MutableMap<String, CacheEntry<ContentSearchResponse>> =
+    private fun <K, V> boundedLruCache(maxEntries: Int): MutableMap<K, CacheEntry<V>> =
         Collections.synchronizedMap(
-            object : LinkedHashMap<String, CacheEntry<ContentSearchResponse>>(MAX_SEARCH_CACHE_ENTRIES + 1, 0.75f, true) {
-                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CacheEntry<ContentSearchResponse>>?): Boolean {
-                    return size > MAX_SEARCH_CACHE_ENTRIES
-                }
+            object : LinkedHashMap<K, CacheEntry<V>>(maxEntries + 1, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, CacheEntry<V>>?): Boolean =
+                    size > maxEntries
             }
         )
 
-    /** Clear all caches — call on pull-to-refresh. */
+    /** Clear only search results — pull-to-refresh keeps categories/versions. */
+    fun clearSearchCache() {
+        searchCache.clear()
+    }
+
+    /** Clear all caches. */
     fun clearCache() {
         categoriesCache.set(null)
         gameVersionsCache.set(null)
@@ -62,10 +71,12 @@ class CurseForgeRepository(private val client: CurseForgeClient = CurseForgeClie
     fun invalidateModDetails(modId: Int) {
         modDetailsCache.remove(modId)
         descriptionCache.remove(modId)
-        modFilesCache.remove(modId)
+        synchronized(modFilesCache) {
+            modFilesCache.keys.removeAll { it.first == modId }
+        }
     }
 
-    private fun buildSearchKey(
+    internal fun buildSearchKey(
         query: String,
         classId: Int,
         categoryIds: List<Int>,
@@ -77,7 +88,8 @@ class CurseForgeRepository(private val client: CurseForgeClient = CurseForgeClie
     ): String {
         val sortedCats = categoryIds.sorted().joinToString(",")
         val sortedVers = gameVersions.sorted().joinToString(",")
-        return "$query|$classId|$sortedCats|$sortedVers|$page|$pageSize|$sortField|$sortOrder"
+        val normalizedQuery = query.trim().lowercase(Locale.ROOT).replace(WHITESPACE_REGEX, " ")
+        return "$normalizedQuery|$classId|$sortedCats|$sortedVers|$page|$pageSize|$sortField|$sortOrder"
     }
 
     suspend fun searchContent(
@@ -88,12 +100,13 @@ class CurseForgeRepository(private val client: CurseForgeClient = CurseForgeClie
         page: Int,
         pageSize: Int,
         sortField: String,
-        sortOrder: String
+        sortOrder: String,
+        forceRefresh: Boolean = false
     ): Result<ContentSearchResponse> {
         val key = buildSearchKey(query, classId, categoryIds, gameVersions, page, pageSize, sortField, sortOrder)
 
         val cached = searchCache[key]
-        if (cached != null && !cached.isExpired(SEARCH_TTL_MS)) {
+        if (!forceRefresh && cached != null && !cached.isExpired(SEARCH_TTL_MS)) {
             return Result.success(cached.value)
         }
 
@@ -107,7 +120,8 @@ class CurseForgeRepository(private val client: CurseForgeClient = CurseForgeClie
                     index = page,
                     pageSize = pageSize,
                     sortField = sortField,
-                    sortOrder = sortOrder
+                    sortOrder = sortOrder,
+                    forceNetwork = forceRefresh
                 )
                 searchCache[key] = CacheEntry(response)
                 // Warm mod details cache for instant detail screen transitions
@@ -120,106 +134,110 @@ class CurseForgeRepository(private val client: CurseForgeClient = CurseForgeClie
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Result.failure(e)
+                // Stale-while-error: keep previous data instead of blanking.
+                if (cached != null) Result.success(cached.value) else Result.failure(e)
             }
         }
     }
 
-    suspend fun getCategories(): Result<List<ContentCategory>> {
+    suspend fun getCategories(forceRefresh: Boolean = false): Result<List<ContentCategory>> {
         val cached = categoriesCache.get()
-        if (cached != null && !cached.isExpired(CATEGORIES_TTL_MS)) {
+        if (!forceRefresh && cached != null && !cached.isExpired(CATEGORIES_TTL_MS)) {
             return Result.success(cached.value)
         }
 
         return withContext(Dispatchers.IO) {
             try {
-                val response = client.getCategories()
+                val response = client.getCategories(forceNetwork = forceRefresh)
                 categoriesCache.set(CacheEntry(response))
                 Result.success(response)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Result.failure(e)
+                // Stale-while-error: keep previous data instead of blanking.
+                if (cached != null) Result.success(cached.value) else Result.failure(e)
             }
         }
     }
 
-    suspend fun getGameVersions(): Result<List<String>> {
+    suspend fun getGameVersions(forceRefresh: Boolean = false): Result<List<String>> {
         val cached = gameVersionsCache.get()
-        if (cached != null && !cached.isExpired(GAME_VERSIONS_TTL_MS)) {
+        if (!forceRefresh && cached != null && !cached.isExpired(GAME_VERSIONS_TTL_MS)) {
             return Result.success(cached.value)
         }
 
         return withContext(Dispatchers.IO) {
             try {
-                val response = client.getGameVersions()
+                val response = client.getGameVersions(forceNetwork = forceRefresh)
                 gameVersionsCache.set(CacheEntry(response))
                 Result.success(response)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Result.failure(e)
+                // Stale-while-error: keep previous data instead of blanking.
+                if (cached != null) Result.success(cached.value) else Result.failure(e)
             }
         }
     }
 
-    suspend fun getContentDescription(contentId: Int): Result<String> {
+    suspend fun getContentDescription(contentId: Int, forceRefresh: Boolean = false): Result<String> {
         val cached = descriptionCache[contentId]
-        if (cached != null && !cached.isExpired(MOD_DETAILS_TTL_MS)) {
+        if (!forceRefresh && cached != null && !cached.isExpired(MOD_DETAILS_TTL_MS)) {
             return Result.success(cached.value)
         }
 
         return withContext(Dispatchers.IO) {
             try {
-                val response = client.getContentDescription(contentId)
+                val response = client.getContentDescription(contentId, forceNetwork = forceRefresh)
                 descriptionCache[contentId] = CacheEntry(response)
                 Result.success(response)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Result.failure(e)
+                // Stale-while-error: keep previous data instead of blanking.
+                if (cached != null) Result.success(cached.value) else Result.failure(e)
             }
         }
     }
 
-    suspend fun getModFiles(modId: Int, index: Int, pageSize: Int): Result<ModFilesResponse> {
-        if (index == 0) {
-            val cached = modFilesCache[modId]
-            if (cached != null && !cached.isExpired(MOD_DETAILS_TTL_MS)) {
-                return Result.success(cached.value)
-            }
-        }
-
-        return withContext(Dispatchers.IO) {
-            try {
-                val response = client.getModFiles(modId, index, pageSize)
-                if (index == 0) {
-                    modFilesCache[modId] = CacheEntry(response)
-                }
-                Result.success(response)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
-    }
-
-    suspend fun getModDetails(modId: Int): Result<Content> {
-        val cached = modDetailsCache[modId]
-        if (cached != null && !cached.isExpired(MOD_DETAILS_TTL_MS)) {
+    suspend fun getModFiles(modId: Int, index: Int, pageSize: Int, forceRefresh: Boolean = false): Result<ModFilesResponse> {
+        val cached = if (index == 0) modFilesCache[modId to pageSize] else null
+        if (!forceRefresh && cached != null && !cached.isExpired(MOD_DETAILS_TTL_MS)) {
             return Result.success(cached.value)
         }
 
         return withContext(Dispatchers.IO) {
             try {
-                val response = client.getModDetails(modId)
+                val response = client.getModFiles(modId, index, pageSize, forceNetwork = forceRefresh)
+                if (index == 0) {
+                    modFilesCache[modId to pageSize] = CacheEntry(response)
+                }
+                Result.success(response)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Stale-while-error: keep previous data instead of blanking.
+                if (cached != null) Result.success(cached.value) else Result.failure(e)
+            }
+        }
+    }
+
+    suspend fun getModDetails(modId: Int, forceRefresh: Boolean = false): Result<Content> {
+        val cached = modDetailsCache[modId]
+        if (!forceRefresh && cached != null && !cached.isExpired(MOD_DETAILS_TTL_MS)) {
+            return Result.success(cached.value)
+        }
+
+        return withContext(Dispatchers.IO) {
+            try {
+                val response = client.getModDetails(modId, forceNetwork = forceRefresh)
                 modDetailsCache[modId] = CacheEntry(response)
                 Result.success(response)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Result.failure(e)
+                // Stale-while-error: keep previous data instead of blanking.
+                if (cached != null) Result.success(cached.value) else Result.failure(e)
             }
         }
     }
