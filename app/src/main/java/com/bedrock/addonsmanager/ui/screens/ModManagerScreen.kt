@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +52,7 @@ import com.bedrock.addonsmanager.data.model.PackType
 import com.bedrock.addonsmanager.data.model.PackTypeFilter
 import com.bedrock.addonsmanager.data.model.SortOrder
 import com.bedrock.addonsmanager.data.source.StorageAccessState
+import com.bedrock.addonsmanager.ui.components.glassNavContentClearance
 import com.bedrock.addonsmanager.ui.components.AppEmptyState
 import com.bedrock.addonsmanager.ui.components.AppLoadingOverlay
 import com.bedrock.addonsmanager.ui.components.AppSearchBar
@@ -343,7 +346,7 @@ fun ModManagerScreen(
                                         start = AppSpacing.lg,
                                         end = AppSpacing.lg,
                                         top = AppSpacing.lg,
-                                        bottom = if (useGlassNavBar) 108.dp else AppSpacing.lg
+                                        bottom = glassNavContentClearance()
                                     ),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize()
@@ -396,7 +399,7 @@ fun ModManagerScreen(
                                     bottom = when {
                                         isSelectionMode && useGlassNavBar -> 208.dp
                                         isSelectionMode -> 124.dp
-                                        useGlassNavBar -> 108.dp
+                                        useGlassNavBar -> glassNavContentClearance()
                                         else -> AppSpacing.lg
                                     }
                                 ),
@@ -439,9 +442,9 @@ fun ModManagerScreen(
                     .padding(
                         end = 16.dp,
                         bottom = when {
-                            isSelectionMode && useGlassNavBar -> 196.dp
+                            isSelectionMode && useGlassNavBar -> glassNavContentClearance(extra = 88.dp)
                             isSelectionMode -> 112.dp
-                            useGlassNavBar -> 108.dp
+                            useGlassNavBar -> glassNavContentClearance()
                             else -> 16.dp
                         }
                     )
@@ -458,7 +461,7 @@ fun ModManagerScreen(
                         start = AppSpacing.md,
                         end = AppSpacing.md,
                         top = AppSpacing.sm,
-                        bottom = if (useGlassNavBar) 96.dp else AppSpacing.sm
+                        bottom = if (useGlassNavBar) glassNavContentClearance(extra = 8.dp) else AppSpacing.sm
                     )
             ) {
                 Surface(
@@ -514,7 +517,7 @@ fun ModManagerScreen(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 42.dp)
+                                        .heightIn(min = AppDimens.minTouchTarget)
                                 ) {
                                     Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm))
                                     Spacer(modifier = Modifier.width(AppSpacing.xs))
@@ -535,7 +538,7 @@ fun ModManagerScreen(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 42.dp)
+                                        .heightIn(min = AppDimens.minTouchTarget)
                                 ) {
                                     Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm))
                                     Spacer(modifier = Modifier.width(AppSpacing.xs))
@@ -563,7 +566,7 @@ fun ModManagerScreen(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 42.dp)
+                                    .heightIn(min = AppDimens.minTouchTarget)
                             ) {
                                 Icon(Icons.Default.IosShare, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm))
                                 Spacer(modifier = Modifier.width(AppSpacing.xs))
@@ -588,7 +591,7 @@ fun ModManagerScreen(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 42.dp)
+                                    .heightIn(min = AppDimens.minTouchTarget)
                             ) {
                                 Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(AppDimens.iconSm))
                                 Spacer(modifier = Modifier.width(AppSpacing.xs))
@@ -777,6 +780,8 @@ fun ModPackCard(
     val hapticFeedback = LocalHapticFeedback.current
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
+    val selectPackDescription = stringResource(R.string.cd_select_pack, pack.name)
+    val togglePackDescription = stringResource(R.string.cd_toggle_pack_active, pack.name)
 
     val cardContainerColor = when {
         isSelected -> scheme.secondaryContainer.copy(alpha = 0.85f)
@@ -814,6 +819,15 @@ fun ModPackCard(
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
             .combinedClickable(
+                onClickLabel = stringResource(
+                    when {
+                        isSelectionMode -> R.string.cd_select_pack
+                        expanded -> R.string.cd_collapse_pack
+                        else -> R.string.cd_expand_pack
+                    },
+                    pack.name
+                ),
+                onLongClickLabel = stringResource(R.string.cd_select_pack_long_press, pack.name),
                 onClick = {
                     if (isSelectionMode) {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -840,6 +854,9 @@ fun ModPackCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Checkbox(
+                    modifier = Modifier.semantics {
+                        contentDescription = selectPackDescription
+                    },
                     checked = isSelected,
                     onCheckedChange = {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -862,13 +879,18 @@ fun ModPackCard(
                     contentAlignment = Alignment.Center
                 ) {
                     if (pack.iconLocalPath != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
+                        val iconRequest = remember(pack.iconLocalPath, pack.lastModified, iconPx) {
+                            ImageRequest.Builder(context)
                                 .data(File(pack.iconLocalPath))
                                 .size(iconPx, iconPx)
+                                .memoryCacheKey("${pack.iconLocalPath}:${pack.lastModified}")
+                                .diskCacheKey("${pack.iconLocalPath}:${pack.lastModified}")
                                 .crossfade(true)
-                                .build(),
-                            contentDescription = pack.name,
+                                .build()
+                        }
+                        AsyncImage(
+                            model = iconRequest,
+                            contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -986,6 +1008,9 @@ fun ModPackCard(
                 ) {
                     if (showActivationSwitch) {
                         Switch(
+                            modifier = Modifier.semantics {
+                                contentDescription = togglePackDescription
+                            },
                             checked = pack.isActive,
                             onCheckedChange = {
                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1002,7 +1027,7 @@ fun ModPackCard(
                     ) {
                         Icon(
                             imageVector = Icons.Default.Delete,
-                            contentDescription = stringResource(R.string.cd_delete_mod),
+                            contentDescription = stringResource(R.string.cd_delete_pack_named, pack.name),
                             tint = scheme.onSurfaceVariant,
                             modifier = Modifier.size(AppDimens.iconMd)
                         )

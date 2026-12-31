@@ -14,6 +14,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -37,6 +40,7 @@ import com.bedrock.addonsmanager.R
 import com.bedrock.addonsmanager.core.curseforge.CurseForgeErrorKind
 import com.bedrock.addonsmanager.core.curseforge.model.Content
 import com.bedrock.addonsmanager.core.curseforge.model.ContentCategory
+import com.bedrock.addonsmanager.ui.components.glassNavContentClearance
 import com.bedrock.addonsmanager.ui.components.AppEmptyState
 import com.bedrock.addonsmanager.ui.components.AppErrorState
 import com.bedrock.addonsmanager.ui.components.AppSearchBar
@@ -46,7 +50,6 @@ import com.bedrock.addonsmanager.ui.components.ShimmerBox
 import com.bedrock.addonsmanager.ui.components.rememberShimmerBrush
 import com.bedrock.addonsmanager.ui.theme.AppDimens
 import com.bedrock.addonsmanager.ui.theme.AppSpacing
-import com.bedrock.addonsmanager.ui.theme.LocalGlassNavBar
 import com.bedrock.addonsmanager.ui.theme.LocalIsAmoledBlack
 import com.bedrock.addonsmanager.ui.theme.amoledSurfaceBorder
 import com.bedrock.addonsmanager.ui.theme.tabular
@@ -55,6 +58,10 @@ import com.bedrock.addonsmanager.ui.viewmodel.SORT_LAST_UPDATED
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_NAME
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_POPULARITY
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_TOTAL_DOWNLOADS
+import java.text.NumberFormat
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.launch
 
@@ -77,7 +84,7 @@ fun CurseForgeBrowseScreen(
     onBack: (() -> Unit)? = null
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var searchText by remember { mutableStateOf(uiState.query) }
+    var searchText by rememberSaveable { mutableStateOf(uiState.query) }
 
     LaunchedEffect(searchText) {
         kotlinx.coroutines.delay(350)
@@ -88,7 +95,6 @@ fun CurseForgeBrowseScreen(
 
     val gridScrollState = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
-    val useGlassNavBar = LocalGlassNavBar.current
     val showScrollTop by remember { derivedStateOf { gridScrollState.firstVisibleItemIndex > 1 } }
 
     LaunchedEffect(uiState.scrollToTopTrigger) {
@@ -189,7 +195,11 @@ fun CurseForgeBrowseScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Tune,
-                                contentDescription = stringResource(R.string.cd_filters),
+                                contentDescription = if (activeFilterCount > 0) {
+                                    stringResource(R.string.cd_filters_count, activeFilterCount)
+                                } else {
+                                    stringResource(R.string.cd_filters)
+                                },
                                 tint = if (activeFilterCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
                         }
@@ -388,7 +398,7 @@ fun CurseForgeBrowseScreen(
                                 start = AppSpacing.lg,
                                 end = AppSpacing.lg,
                                 top = AppSpacing.lg,
-                                bottom = if (useGlassNavBar && !hasPagination) 108.dp else AppSpacing.lg
+                                bottom = if (!hasPagination) glassNavContentClearance() else AppSpacing.lg
                             ),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -481,7 +491,7 @@ fun CurseForgeBrowseScreen(
                             end = 16.dp,
                             bottom = when {
                                 uiState.error != null && uiState.contents.isNotEmpty() -> 78.dp
-                                useGlassNavBar && !hasPagination -> 108.dp
+                                !hasPagination -> glassNavContentClearance()
                                 else -> 16.dp
                             }
                         )
@@ -490,7 +500,7 @@ fun CurseForgeBrowseScreen(
 
             if (uiState.totalPages > 1 && uiState.contents.isNotEmpty()) {
                 Box(
-                    modifier = Modifier.padding(bottom = if (useGlassNavBar) 88.dp else 0.dp)
+                    modifier = Modifier.padding(bottom = glassNavContentClearance(extra = 0.dp))
                 ) {
                     PaginationFooter(
                         currentPage = uiState.currentPage,
@@ -601,12 +611,14 @@ fun CurseForgeContentCard(
                 ) {
                     if (content.logo?.thumbnailUrl != null) {
                         AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(content.logo.thumbnailUrl)
-                                .size(380, 280)
-                                .crossfade(true)
-                                .build(),
-                            contentDescription = content.name,
+                            model = remember(content.logo.thumbnailUrl) {
+                                ImageRequest.Builder(context)
+                                    .data(content.logo.thumbnailUrl)
+                                    .size(380, 280)
+                                    .crossfade(true)
+                                    .build()
+                            },
+                            contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -705,7 +717,7 @@ fun CurseForgeContentCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Download,
-                                contentDescription = stringResource(R.string.cd_downloads),
+                                contentDescription = null,
                                 tint = scheme.primary,
                                 modifier = Modifier.size(13.dp)
                             )
@@ -723,7 +735,7 @@ fun CurseForgeContentCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Default.ThumbUp,
-                                contentDescription = stringResource(R.string.cd_likes),
+                                contentDescription = null,
                                 tint = scheme.tertiary,
                                 modifier = Modifier.size(12.dp)
                             )
@@ -736,14 +748,12 @@ fun CurseForgeContentCard(
                         }
 
                         content.dateModified?.let { date ->
-                            val shortDate = remember(date) {
-                                date.split("T").firstOrNull() ?: date
-                            }
+                            val shortDate = remember(date) { formatIsoDateShort(date) }
                             Text(
                                 text = shortDate,
                                 style = MaterialTheme.typography.labelSmall.tabular(),
                                 fontWeight = FontWeight.Normal,
-                                color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                color = scheme.onSurfaceVariant,
                                 maxLines = 1
                             )
                         }
@@ -785,8 +795,8 @@ fun PaginationFooter(
                     modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ChevronLeft,
-                        contentDescription = stringResource(R.string.cd_previous_page),
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = null,
                         modifier = Modifier.size(AppDimens.iconSm + 2.dp)
                     )
                     Spacer(modifier = Modifier.width(AppSpacing.xs))
@@ -810,8 +820,8 @@ fun PaginationFooter(
                     Text(stringResource(R.string.action_next), style = MaterialTheme.typography.labelMedium)
                     Spacer(modifier = Modifier.width(AppSpacing.xs))
                     Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = stringResource(R.string.cd_next_page),
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = null,
                         modifier = Modifier.size(AppDimens.iconSm + 2.dp)
                     )
                 }
@@ -1062,13 +1072,18 @@ fun FilterBottomSheet(
     }
 }
 
-private fun formatDownloadCount(count: Long): String {
-    return when {
-        count >= 1_000_000 -> String.format(Locale.US, "%.1fM", count / 1_000_000.0)
-        count >= 1_000 -> String.format(Locale.US, "%.1fK", count / 1_000.0)
-        else -> count.toString()
-    }
-}
+private fun formatDownloadCount(count: Long): String =
+    NumberFormat.getCompactNumberInstance(Locale.getDefault(), NumberFormat.Style.SHORT)
+        .apply { maximumFractionDigits = 1 }
+        .format(count)
+
+/** Localized short date from an ISO-8601 timestamp; raw value on parse failure. */
+internal fun formatIsoDateShort(isoDate: String, locale: Locale = Locale.getDefault()): String =
+    runCatching {
+        DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT)
+            .withLocale(locale)
+            .format(LocalDate.parse(isoDate.take(10)))
+    }.getOrDefault(isoDate.substringBefore('T'))
 
 @Composable
 private fun CurseForgeSkeleton() {

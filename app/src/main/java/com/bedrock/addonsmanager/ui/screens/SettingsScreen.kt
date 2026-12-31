@@ -11,6 +11,12 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,8 +47,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.bedrock.addonsmanager.BuildConfig
 import com.bedrock.addonsmanager.R
 import com.bedrock.addonsmanager.data.source.StorageAccessMode
+import com.bedrock.addonsmanager.ui.components.glassNavContentClearance
 import com.bedrock.addonsmanager.ui.components.ScrollToTopButton
 import com.bedrock.addonsmanager.ui.components.StatusBadge
 import com.bedrock.addonsmanager.ui.components.openAllFilesAccessSettings
@@ -72,7 +80,7 @@ fun SettingsScreen(
     var currentAppIcon by remember { mutableStateOf(AppIconManager.getCurrentIcon(context)) }
 
     val hasAnimatedBg = settings.backgroundAnimation != BackgroundAnimation.NONE
-    val bottomContentPadding = if (LocalGlassNavBar.current) 108.dp else AppSpacing.xxl
+    val bottomContentPadding = if (LocalGlassNavBar.current) glassNavContentClearance() else AppSpacing.xxl
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -131,7 +139,7 @@ fun SettingsScreen(
                     SettingsGroupCard {
                         SettingsSliderItem(
                             title = stringResource(R.string.settings_interface_scale),
-                            valueLabel = "${(settings.interfaceScale * 100).roundToInt()}%",
+                            valueLabel = { "${(it * 100).roundToInt()}%" },
                             value = settings.interfaceScale,
                             valueRange = 0.85f..1.25f,
                             steps = 7,
@@ -457,7 +465,7 @@ fun SettingsScreen(
                                 SettingsGroupDivider()
                                 SettingsSliderItem(
                                     title = stringResource(R.string.settings_blur_title),
-                                    valueLabel = "${(settings.blurIntensity * 100).roundToInt()}%",
+                                    valueLabel = { "${(it * 100).roundToInt()}%" },
                                     value = settings.blurIntensity,
                                     valueRange = 0f..1f,
                                     steps = 0,
@@ -661,7 +669,7 @@ fun SettingsScreen(
                     SettingsGroupCard {
                         SettingsListItem(
                             headlineText = stringResource(R.string.app_name),
-                            supportingText = stringResource(R.string.settings_about_version),
+                            supportingText = stringResource(R.string.settings_about_version, BuildConfig.VERSION_NAME),
                             leadingIcon = Icons.Default.Extension
                         )
                     }
@@ -675,7 +683,7 @@ fun SettingsScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = if (LocalGlassNavBar.current) 108.dp else 16.dp)
+                    .padding(end = 16.dp, bottom = glassNavContentClearance())
             )
         }
     }
@@ -1035,12 +1043,15 @@ private fun animationIcon(animation: BackgroundAnimation): ImageVector = when (a
 @Composable
 private fun SettingsSliderItem(
     title: String,
-    valueLabel: String,
+    valueLabel: (Float) -> String,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
     steps: Int,
     onValueChange: (Float) -> Unit
 ) {
+    // Local drag state; persist once on release instead of a DataStore write
+    // per tick. External value changes (reset/other screen) re-sync.
+    var localValue by remember(value) { mutableFloatStateOf(value) }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1058,16 +1069,21 @@ private fun SettingsSliderItem(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = valueLabel,
+                text = valueLabel(localValue),
                 style = MaterialTheme.typography.labelLarge.tabular(),
                 color = MaterialTheme.colorScheme.primary
             )
         }
         Slider(
-            value = value,
-            onValueChange = onValueChange,
+            value = localValue,
+            onValueChange = { localValue = it },
+            onValueChangeFinished = { onValueChange(localValue) },
             valueRange = valueRange,
-            steps = steps
+            steps = steps,
+            modifier = Modifier.semantics {
+                contentDescription = title
+                stateDescription = valueLabel(localValue)
+            }
         )
     }
 }
@@ -1124,10 +1140,12 @@ private fun LivePreviewCard(
     glassStyle: GlassStyle
 ) {
     val scheme = MaterialTheme.colorScheme
+    val previewDescription = stringResource(R.string.settings_preview)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(16.dp),
+            .padding(16.dp)
+            .clearAndSetSemantics { contentDescription = previewDescription },
         shape = RoundedCornerShape(20.dp),
         color = scheme.surfaceContainer,
         border = amoledSurfaceBorder(),
@@ -1603,12 +1621,17 @@ private fun SettingsSwitchItem(
             Switch(
                 checked = checked,
                 enabled = enabled,
-                onCheckedChange = onCheckedChange
+                onCheckedChange = null
             )
         },
         modifier = Modifier
             .alpha(if (enabled) 1f else 0.5f)
-            .clickable(enabled = enabled) { onCheckedChange(!checked) }
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
             .padding(horizontal = 4.dp)
     )
 }
