@@ -58,7 +58,7 @@ import com.bedrock.addonsmanager.ui.viewmodel.SORT_LAST_UPDATED
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_NAME
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_POPULARITY
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_TOTAL_DOWNLOADS
-import java.text.NumberFormat
+import android.icu.text.CompactDecimalFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -1073,7 +1073,7 @@ fun FilterBottomSheet(
 }
 
 private fun formatDownloadCount(count: Long): String =
-    NumberFormat.getCompactNumberInstance(Locale.getDefault(), NumberFormat.Style.SHORT)
+    CompactDecimalFormat.getInstance(Locale.getDefault(), CompactDecimalFormat.CompactStyle.SHORT)
         .apply { maximumFractionDigits = 1 }
         .format(count)
 
