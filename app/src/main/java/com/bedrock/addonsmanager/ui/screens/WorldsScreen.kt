@@ -234,7 +234,7 @@ fun WorldsScreen(
                 onClick = { coroutineScope.launch { gridState.animateScrollToItem(0) } },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = if (useGlassNavBar) 96.dp else 16.dp)
+                    .padding(end = 16.dp, bottom = if (useGlassNavBar) 108.dp else 16.dp)
             )
 
             if (isImporting) {

@@ -481,7 +481,7 @@ fun CurseForgeBrowseScreen(
                             end = 16.dp,
                             bottom = when {
                                 uiState.error != null && uiState.contents.isNotEmpty() -> 78.dp
-                                useGlassNavBar && !hasPagination -> 96.dp
+                                useGlassNavBar && !hasPagination -> 108.dp
                                 else -> 16.dp
                             }
                         )

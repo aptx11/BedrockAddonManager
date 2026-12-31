@@ -529,72 +529,118 @@ fun SettingsScreen(
 
                 item(key = "group_layout", contentType = "group") {
                     SettingsGroupCard {
-                        SettingsListItem(
-                            headlineText = stringResource(R.string.settings_corner_style),
-                            supportingText = settings.cornerStyle.displayName,
-                            leadingIcon = Icons.Default.RoundedCorner,
-                            trailingContent = {
-                                SingleChoiceSegmentedButtonRow {
-                                    CornerStyle.entries.forEachIndexed { index, style ->
-                                        SegmentedButton(
-                                            selected = settings.cornerStyle == style,
-                                            onClick = { themeViewModel.setCornerStyle(style) },
-                                            shape = SegmentedButtonDefaults.itemShape(
-                                                index = index,
-                                                count = CornerStyle.entries.size
-                                            ),
-                                            label = {
-                                                Text(
-                                                    text = stringResource(
-                                                        when (style) {
-                                                            CornerStyle.ROUNDED -> R.string.settings_corner_round
-                                                            CornerStyle.SOFT -> R.string.settings_corner_soft
-                                                            CornerStyle.SHARP -> R.string.settings_corner_sharp
-                                                        }
-                                                    ),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        )
-                                    }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RoundedCorner,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.settings_corner_style),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = settings.cornerStyle.displayName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
-                        )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                CornerStyle.entries.forEachIndexed { index, style ->
+                                    SegmentedButton(
+                                        selected = settings.cornerStyle == style,
+                                        onClick = { themeViewModel.setCornerStyle(style) },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = index,
+                                            count = CornerStyle.entries.size
+                                        ),
+                                        label = {
+                                            Text(
+                                                text = stringResource(
+                                                    when (style) {
+                                                        CornerStyle.ROUNDED -> R.string.settings_corner_round
+                                                        CornerStyle.SOFT -> R.string.settings_corner_soft
+                                                        CornerStyle.SHARP -> R.string.settings_corner_sharp
+                                                    }
+                                                ),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
 
                         SettingsGroupDivider()
 
-                        SettingsListItem(
-                            headlineText = stringResource(R.string.settings_list_density),
-                            supportingText = settings.listDensity.displayName,
-                            leadingIcon = Icons.Default.ViewCompact,
-                            trailingContent = {
-                                SingleChoiceSegmentedButtonRow {
-                                    ListDensity.entries.forEachIndexed { index, density ->
-                                        SegmentedButton(
-                                            selected = settings.listDensity == density,
-                                            onClick = { themeViewModel.setListDensity(density) },
-                                            shape = SegmentedButtonDefaults.itemShape(
-                                                index = index,
-                                                count = ListDensity.entries.size
-                                            ),
-                                            label = {
-                                                Text(
-                                                    text = stringResource(
-                                                        when (density) {
-                                                            ListDensity.COMFORTABLE -> R.string.settings_density_cozy
-                                                            ListDensity.COMPACT -> R.string.settings_density_dense
-                                                        }
-                                                    ),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        )
-                                    }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ViewCompact,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Column {
+                                    Text(
+                                        text = stringResource(R.string.settings_list_density),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = settings.listDensity.displayName,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
-                        )
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                ListDensity.entries.forEachIndexed { index, density ->
+                                    SegmentedButton(
+                                        selected = settings.listDensity == density,
+                                        onClick = { themeViewModel.setListDensity(density) },
+                                        shape = SegmentedButtonDefaults.itemShape(
+                                            index = index,
+                                            count = ListDensity.entries.size
+                                        ),
+                                        label = {
+                                            Text(
+                                                text = stringResource(
+                                                    when (density) {
+                                                        ListDensity.COMFORTABLE -> R.string.settings_density_cozy
+                                                        ListDensity.COMPACT -> R.string.settings_density_dense
+                                                    }
+                                                ),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -629,7 +675,7 @@ fun SettingsScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = if (LocalGlassNavBar.current) 96.dp else 16.dp)
+                    .padding(end = 16.dp, bottom = if (LocalGlassNavBar.current) 108.dp else 16.dp)
             )
         }
     }

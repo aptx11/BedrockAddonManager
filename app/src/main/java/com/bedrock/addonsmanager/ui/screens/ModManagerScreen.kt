@@ -441,7 +441,7 @@ fun ModManagerScreen(
                         bottom = when {
                             isSelectionMode && useGlassNavBar -> 196.dp
                             isSelectionMode -> 112.dp
-                            useGlassNavBar -> 96.dp
+                            useGlassNavBar -> 108.dp
                             else -> 16.dp
                         }
                     )
