@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -40,6 +41,7 @@ import com.bedrock.addonsmanager.ui.components.AppLoadingOverlay
 import com.bedrock.addonsmanager.ui.components.AppSearchBar
 import com.bedrock.addonsmanager.ui.components.AppSortMenuButton
 import com.bedrock.addonsmanager.ui.components.RootStatusBadge
+import com.bedrock.addonsmanager.ui.components.ScrollToTopButton
 import com.bedrock.addonsmanager.ui.components.ShimmerBox
 import com.bedrock.addonsmanager.ui.components.StatusBadge
 import com.bedrock.addonsmanager.ui.components.StorageAccessWarningBanner
@@ -49,6 +51,7 @@ import com.bedrock.addonsmanager.ui.viewmodel.MainViewModel
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,6 +72,10 @@ fun WorldsScreen(
     val worldSearchQuery by viewModel.worldSearchQuery.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val gridState = rememberLazyGridState()
+    val coroutineScope = rememberCoroutineScope()
+    val showScrollTop by remember { derivedStateOf { gridState.firstVisibleItemIndex > 1 } }
+    val useGlassNavBar = LocalGlassNavBar.current
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -193,8 +200,14 @@ fun WorldsScreen(
                         val density = LocalListDensity.current
                         val gridSpacing = if (density == ListDensity.COMPACT) AppSpacing.sm else AppSpacing.md
                         LazyVerticalGrid(
+                            state = gridState,
                             columns = GridCells.Adaptive(minSize = if (density == ListDensity.COMPACT) 280.dp else 320.dp),
-                            contentPadding = PaddingValues(AppSpacing.lg),
+                            contentPadding = PaddingValues(
+                                start = AppSpacing.lg,
+                                end = AppSpacing.lg,
+                                top = AppSpacing.lg,
+                                bottom = if (useGlassNavBar) 108.dp else AppSpacing.lg
+                            ),
                             verticalArrangement = Arrangement.spacedBy(gridSpacing),
                             horizontalArrangement = Arrangement.spacedBy(gridSpacing),
                             modifier = Modifier.fillMaxSize()
@@ -214,6 +227,14 @@ fun WorldsScreen(
                     }
                 }
             }
+
+            ScrollToTopButton(
+                visible = showScrollTop && filteredWorlds.isNotEmpty(),
+                onClick = { coroutineScope.launch { gridState.animateScrollToItem(0) } },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = if (useGlassNavBar) 96.dp else 16.dp)
+            )
 
             if (isImporting) {
                 AppLoadingOverlay(message = stringResource(R.string.worlds_importing))

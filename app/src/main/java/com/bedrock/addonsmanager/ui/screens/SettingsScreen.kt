@@ -1,15 +1,20 @@
 package com.bedrock.addonsmanager.ui.screens
 
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -17,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -29,16 +35,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.bedrock.addonsmanager.R
 import com.bedrock.addonsmanager.data.source.StorageAccessMode
+import com.bedrock.addonsmanager.ui.components.ScrollToTopButton
 import com.bedrock.addonsmanager.ui.components.StatusBadge
 import com.bedrock.addonsmanager.ui.components.openAllFilesAccessSettings
 import com.bedrock.addonsmanager.ui.theme.*
 import com.bedrock.addonsmanager.ui.viewmodel.MainViewModel
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,8 +55,13 @@ fun SettingsScreen(
 ) {
     val settings by themeViewModel.themeSettings.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val showScrollTop by remember { derivedStateOf { listState.firstVisibleItemIndex > 1 } }
 
     var showCustomColorPicker by remember { mutableStateOf(false) }
+
+    val bottomContentPadding = if (LocalGlassNavBar.current) 108.dp else AppSpacing.xxl
 
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -77,205 +88,287 @@ fun SettingsScreen(
         containerColor = MaterialTheme.colorScheme.background,
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection)
     ) { innerPadding ->
-        LazyColumn(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(bottom = AppSpacing.xxl),
-            verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)
+                .padding(innerPadding)
         ) {
-            item(key = "preview", contentType = "preview") {
-                LivePreviewCard()
-            }
-
-            item(key = "header_theme", contentType = "header") {
-                SettingsSectionHeader(
-                    icon = Icons.Default.Palette,
-                    title = stringResource(R.string.settings_section_theme)
-                )
-            }
-
-            item(key = "theme_mode", contentType = "segmented") {
-                SettingsListItem(
-                    headlineText = stringResource(R.string.settings_theme_mode),
-                    supportingText = settings.themeMode.displayName,
-                    leadingIcon = Icons.Default.DarkMode,
-                    trailingContent = {
-                        SingleChoiceSegmentedButtonRow {
-                            ThemeMode.entries.forEachIndexed { index, mode ->
-                                SegmentedButton(
-                                    selected = settings.themeMode == mode,
-                                    onClick = { themeViewModel.setThemeMode(mode) },
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index = index,
-                                        count = ThemeMode.entries.size
-                                    ),
-                                    label = {
-                                        Text(
-                                            text = stringResource(
-                                                when (mode) {
-                                                    ThemeMode.SYSTEM -> R.string.settings_mode_auto
-                                                    ThemeMode.LIGHT -> R.string.settings_mode_light
-                                                    ThemeMode.DARK -> R.string.settings_mode_dark
-                                                }
-                                            ),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1
-                                        )
-                                    }
-                                )
-                            }
-                        }
-                    }
-                )
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                item(key = "dynamic_color", contentType = "switch") {
-                    SettingsSwitchItem(
-                        headlineText = stringResource(R.string.settings_dynamic_color),
-                        supportingText = stringResource(R.string.settings_dynamic_color_sub),
-                        leadingIcon = Icons.Default.AutoAwesome,
-                        checked = settings.dynamicColor,
-                        onCheckedChange = { themeViewModel.setDynamicColor(it) }
-                    )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = bottomContentPadding),
+                verticalArrangement = Arrangement.spacedBy(AppSpacing.xs)
+            ) {
+                item(key = "preview", contentType = "preview") {
+                    LivePreviewCard(useGlassNavBar = settings.glassNavBar)
                 }
-            }
 
-            if (!settings.dynamicColor) {
-                item(key = "accent_label", contentType = "item") {
-                    SettingsListItem(
-                        headlineText = stringResource(R.string.settings_accent_color),
-                        supportingText = if (settings.customAccentColor != null) {
-                            stringResource(R.string.settings_custom_color)
-                        } else settings.themePreset.displayName,
-                        leadingIcon = Icons.Default.ColorLens
+                // Group 1: Theme & Colors
+                item(key = "header_theme", contentType = "header") {
+                    SettingsSectionHeader(
+                        icon = Icons.Default.Palette,
+                        title = stringResource(R.string.settings_section_theme)
                     )
                 }
 
-                item(key = "accent_presets", contentType = "presets") {
-                    ColorPresetRow(
-                        selectedPreset = if (settings.customAccentColor == null) settings.themePreset else null,
-                        onPresetSelected = { themeViewModel.setThemePreset(it) },
-                        customColor = settings.customAccentColor,
-                        onCustomColorClick = { showCustomColorPicker = true }
+                item(key = "group_theme", contentType = "group") {
+                    SettingsGroupCard {
+                        SettingsListItem(
+                            headlineText = stringResource(R.string.settings_theme_mode),
+                            supportingText = settings.themeMode.displayName,
+                            leadingIcon = Icons.Default.DarkMode,
+                            trailingContent = {
+                                SingleChoiceSegmentedButtonRow {
+                                    ThemeMode.entries.forEachIndexed { index, mode ->
+                                        SegmentedButton(
+                                            selected = settings.themeMode == mode,
+                                            onClick = { themeViewModel.setThemeMode(mode) },
+                                            shape = SegmentedButtonDefaults.itemShape(
+                                                index = index,
+                                                count = ThemeMode.entries.size
+                                            ),
+                                            label = {
+                                                Text(
+                                                    text = stringResource(
+                                                        when (mode) {
+                                                            ThemeMode.SYSTEM -> R.string.settings_mode_auto
+                                                            ThemeMode.LIGHT -> R.string.settings_mode_light
+                                                            ThemeMode.DARK -> R.string.settings_mode_dark
+                                                        }
+                                                    ),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        )
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            SettingsGroupDivider()
+                            SettingsSwitchItem(
+                                headlineText = stringResource(R.string.settings_dynamic_color),
+                                supportingText = stringResource(R.string.settings_dynamic_color_sub),
+                                leadingIcon = Icons.Default.AutoAwesome,
+                                checked = settings.dynamicColor,
+                                onCheckedChange = { themeViewModel.setDynamicColor(it) }
+                            )
+                        }
+
+                        if (!settings.dynamicColor) {
+                            SettingsGroupDivider()
+                            SettingsListItem(
+                                headlineText = stringResource(R.string.settings_accent_color),
+                                supportingText = if (settings.customAccentColor != null) {
+                                    stringResource(R.string.settings_custom_color)
+                                } else settings.themePreset.displayName,
+                                leadingIcon = Icons.Default.ColorLens
+                            )
+                            ColorPresetRow(
+                                selectedPreset = if (settings.customAccentColor == null) settings.themePreset else null,
+                                onPresetSelected = { themeViewModel.setThemePreset(it) },
+                                customColor = settings.customAccentColor,
+                                onCustomColorClick = { showCustomColorPicker = true }
+                            )
+                        }
+                    }
+                }
+
+                // Group 2: AMOLED & Contrast (Shizuku-style appearance toggles)
+                item(key = "header_amoled", contentType = "header") {
+                    SettingsSectionHeader(
+                        icon = Icons.Default.Contrast,
+                        title = stringResource(R.string.settings_section_amoled)
                     )
                 }
-            }
 
-            item(key = "header_amoled", contentType = "header") {
-                SettingsSectionHeader(
-                    icon = Icons.Default.Contrast,
-                    title = stringResource(R.string.settings_section_amoled)
-                )
-            }
+                item(key = "group_amoled", contentType = "group") {
+                    SettingsGroupCard {
+                        SettingsSwitchItem(
+                            headlineText = stringResource(R.string.settings_amoled_title),
+                            supportingText = stringResource(R.string.settings_amoled_sub),
+                            leadingIcon = Icons.Default.Contrast,
+                            checked = settings.amoledBlack,
+                            onCheckedChange = { themeViewModel.setAmoledBlack(it) }
+                        )
 
-            item(key = "amoled_switch", contentType = "switch") {
-                SettingsSwitchItem(
-                    headlineText = stringResource(R.string.settings_amoled_title),
-                    supportingText = stringResource(R.string.settings_amoled_sub),
-                    leadingIcon = Icons.Default.BrightnessLow,
-                    checked = settings.amoledBlack,
-                    onCheckedChange = { themeViewModel.setAmoledBlack(it) }
-                )
-            }
+                        SettingsGroupDivider()
 
-            item(key = "header_layout", contentType = "header") {
-                SettingsSectionHeader(
-                    icon = Icons.Default.Dashboard,
-                    title = stringResource(R.string.settings_section_layout)
-                )
-            }
+                        SettingsSwitchItem(
+                            headlineText = stringResource(R.string.settings_black_bg_only_title),
+                            supportingText = stringResource(R.string.settings_black_bg_only_sub),
+                            leadingIcon = Icons.Default.DarkMode,
+                            checked = settings.blackBackgroundOnly,
+                            enabled = settings.amoledBlack,
+                            onCheckedChange = { themeViewModel.setBlackBackgroundOnly(it) }
+                        )
 
-            item(key = "corner_style", contentType = "segmented") {
-                SettingsListItem(
-                    headlineText = stringResource(R.string.settings_corner_style),
-                    supportingText = settings.cornerStyle.displayName,
-                    leadingIcon = Icons.Default.RoundedCorner,
-                    trailingContent = {
-                        SingleChoiceSegmentedButtonRow {
-                            CornerStyle.entries.forEachIndexed { index, style ->
-                                SegmentedButton(
-                                    selected = settings.cornerStyle == style,
-                                    onClick = { themeViewModel.setCornerStyle(style) },
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index = index,
-                                        count = CornerStyle.entries.size
-                                    ),
-                                    label = {
-                                        Text(
-                                            text = stringResource(
-                                                when (style) {
-                                                    CornerStyle.ROUNDED -> R.string.settings_corner_round
-                                                    CornerStyle.SOFT -> R.string.settings_corner_soft
-                                                    CornerStyle.SHARP -> R.string.settings_corner_sharp
-                                                }
+                        SettingsGroupDivider()
+
+                        SettingsSwitchItem(
+                            headlineText = stringResource(R.string.settings_high_contrast_title),
+                            supportingText = stringResource(R.string.settings_high_contrast_sub),
+                            leadingIcon = Icons.Default.Tune,
+                            checked = settings.highContrast,
+                            onCheckedChange = { themeViewModel.setHighContrast(it) }
+                        )
+                    }
+                }
+
+                // Group 3: Navigation & Effects
+                item(key = "header_navigation", contentType = "header") {
+                    SettingsSectionHeader(
+                        icon = Icons.Default.AutoAwesome,
+                        title = stringResource(R.string.settings_section_navigation)
+                    )
+                }
+
+                item(key = "group_navigation", contentType = "group") {
+                    SettingsGroupCard {
+                        SettingsSwitchItem(
+                            headlineText = stringResource(R.string.settings_glass_nav_title),
+                            supportingText = stringResource(R.string.settings_glass_nav_sub),
+                            leadingIcon = Icons.Default.BlurOn,
+                            checked = settings.glassNavBar,
+                            onCheckedChange = { themeViewModel.setGlassNavBar(it) }
+                        )
+
+                        SettingsGroupDivider()
+
+                        SettingsSwitchItem(
+                            headlineText = stringResource(R.string.settings_always_show_nav_title),
+                            supportingText = stringResource(R.string.settings_always_show_nav_sub),
+                            leadingIcon = Icons.Default.Visibility,
+                            checked = settings.alwaysShowNavBar,
+                            onCheckedChange = { themeViewModel.setAlwaysShowNavBar(it) }
+                        )
+
+                        SettingsGroupDivider()
+
+                        SettingsSwitchItem(
+                            headlineText = stringResource(R.string.settings_scroll_to_top_title),
+                            supportingText = stringResource(R.string.settings_scroll_to_top_sub),
+                            leadingIcon = Icons.Default.KeyboardArrowUp,
+                            checked = settings.showScrollToTopButton,
+                            onCheckedChange = { themeViewModel.setShowScrollToTopButton(it) }
+                        )
+                    }
+                }
+
+                // Group 4: Layout & Shapes
+                item(key = "header_layout", contentType = "header") {
+                    SettingsSectionHeader(
+                        icon = Icons.Default.Dashboard,
+                        title = stringResource(R.string.settings_section_layout)
+                    )
+                }
+
+                item(key = "group_layout", contentType = "group") {
+                    SettingsGroupCard {
+                        SettingsListItem(
+                            headlineText = stringResource(R.string.settings_corner_style),
+                            supportingText = settings.cornerStyle.displayName,
+                            leadingIcon = Icons.Default.RoundedCorner,
+                            trailingContent = {
+                                SingleChoiceSegmentedButtonRow {
+                                    CornerStyle.entries.forEachIndexed { index, style ->
+                                        SegmentedButton(
+                                            selected = settings.cornerStyle == style,
+                                            onClick = { themeViewModel.setCornerStyle(style) },
+                                            shape = SegmentedButtonDefaults.itemShape(
+                                                index = index,
+                                                count = CornerStyle.entries.size
                                             ),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1
+                                            label = {
+                                                Text(
+                                                    text = stringResource(
+                                                        when (style) {
+                                                            CornerStyle.ROUNDED -> R.string.settings_corner_round
+                                                            CornerStyle.SOFT -> R.string.settings_corner_soft
+                                                            CornerStyle.SHARP -> R.string.settings_corner_sharp
+                                                        }
+                                                    ),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         )
                                     }
-                                )
+                                }
                             }
-                        }
-                    }
-                )
-            }
+                        )
 
-            item(key = "list_density", contentType = "segmented") {
-                SettingsListItem(
-                    headlineText = stringResource(R.string.settings_list_density),
-                    supportingText = settings.listDensity.displayName,
-                    leadingIcon = Icons.Default.ViewCompact,
-                    trailingContent = {
-                        SingleChoiceSegmentedButtonRow {
-                            ListDensity.entries.forEachIndexed { index, density ->
-                                SegmentedButton(
-                                    selected = settings.listDensity == density,
-                                    onClick = { themeViewModel.setListDensity(density) },
-                                    shape = SegmentedButtonDefaults.itemShape(
-                                        index = index,
-                                        count = ListDensity.entries.size
-                                    ),
-                                    label = {
-                                        Text(
-                                            text = stringResource(
-                                                when (density) {
-                                                    ListDensity.COMFORTABLE -> R.string.settings_density_cozy
-                                                    ListDensity.COMPACT -> R.string.settings_density_dense
-                                                }
+                        SettingsGroupDivider()
+
+                        SettingsListItem(
+                            headlineText = stringResource(R.string.settings_list_density),
+                            supportingText = settings.listDensity.displayName,
+                            leadingIcon = Icons.Default.ViewCompact,
+                            trailingContent = {
+                                SingleChoiceSegmentedButtonRow {
+                                    ListDensity.entries.forEachIndexed { index, density ->
+                                        SegmentedButton(
+                                            selected = settings.listDensity == density,
+                                            onClick = { themeViewModel.setListDensity(density) },
+                                            shape = SegmentedButtonDefaults.itemShape(
+                                                index = index,
+                                                count = ListDensity.entries.size
                                             ),
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1
+                                            label = {
+                                                Text(
+                                                    text = stringResource(
+                                                        when (density) {
+                                                            ListDensity.COMFORTABLE -> R.string.settings_density_cozy
+                                                            ListDensity.COMPACT -> R.string.settings_density_dense
+                                                        }
+                                                    ),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1
+                                                )
+                                            }
                                         )
                                     }
-                                )
+                                }
                             }
-                        }
+                        )
                     }
-                )
-            }
+                }
 
-            if (mainViewModel != null) {
-                item(key = "storage_section", contentType = "storage") {
-                    StorageBehaviorSection(mainViewModel = mainViewModel)
+                if (mainViewModel != null) {
+                    item(key = "storage_section", contentType = "storage") {
+                        StorageBehaviorSection(mainViewModel = mainViewModel)
+                    }
+                }
+
+                item(key = "header_about", contentType = "header") {
+                    SettingsSectionHeader(
+                        icon = Icons.Default.Info,
+                        title = stringResource(R.string.settings_section_about)
+                    )
+                }
+
+                item(key = "about_item", contentType = "group") {
+                    SettingsGroupCard {
+                        SettingsListItem(
+                            headlineText = stringResource(R.string.app_name),
+                            supportingText = stringResource(R.string.settings_about_version),
+                            leadingIcon = Icons.Default.Extension
+                        )
+                    }
                 }
             }
 
-            item(key = "header_about", contentType = "header") {
-                SettingsSectionHeader(
-                    icon = Icons.Default.Info,
-                    title = stringResource(R.string.settings_section_about)
-                )
-            }
-
-            item(key = "about_item", contentType = "item") {
-                SettingsListItem(
-                    headlineText = stringResource(R.string.app_name),
-                    supportingText = stringResource(R.string.settings_about_version),
-                    leadingIcon = Icons.Default.Extension
-                )
-            }
+            ScrollToTopButton(
+                visible = showScrollTop,
+                onClick = {
+                    coroutineScope.launch { listState.animateScrollToItem(0) }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = if (LocalGlassNavBar.current) 96.dp else 16.dp)
+            )
         }
     }
 
@@ -291,14 +384,59 @@ fun SettingsScreen(
     }
 }
 
+/**
+ * Grouped rounded container card with hairline border and crisp dividers,
+ * inspired by modern Material 3 / Shizuku appearance settings.
+ */
 @Composable
-private fun LivePreviewCard() {
+private fun SettingsGroupCard(
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isAmoled = LocalIsAmoledBlack.current
+    val isHighContrast = LocalHighContrast.current
+    val borderColor = when {
+        isHighContrast -> scheme.outline.copy(alpha = 0.85f)
+        isAmoled -> scheme.outlineVariant.copy(alpha = 0.8f)
+        else -> scheme.outlineVariant.copy(alpha = 0.45f)
+    }
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = AppSpacing.lg),
+        shape = RoundedCornerShape(20.dp),
+        color = if (isAmoled && !LocalBlackBackgroundOnly.current) {
+            scheme.surfaceContainerLow
+        } else {
+            scheme.surfaceContainer
+        },
+        border = BorderStroke(if (isHighContrast) 1.25.dp else 1.dp, borderColor),
+        tonalElevation = if (isAmoled) 0.dp else 1.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+@Composable
+private fun SettingsGroupDivider() {
+    val scheme = MaterialTheme.colorScheme
+    val isHighContrast = LocalHighContrast.current
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        thickness = if (isHighContrast) 1.dp else 0.75.dp,
+        color = scheme.outlineVariant.copy(alpha = if (isHighContrast) 0.75f else 0.45f)
+    )
+}
+
+@Composable
+private fun LivePreviewCard(useGlassNavBar: Boolean) {
+    val scheme = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(16.dp),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = RoundedCornerShape(20.dp),
+        color = scheme.surfaceContainer,
         border = amoledSurfaceBorder(),
         tonalElevation = if (LocalIsAmoledBlack.current) 0.dp else 1.dp
     ) {
@@ -309,17 +447,29 @@ private fun LivePreviewCard() {
                 .animateContentSize(),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = stringResource(R.string.settings_preview),
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.settings_preview),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = scheme.onSurfaceVariant
+                )
+                StatusBadge(
+                    text = if (useGlassNavBar) "Glass Nav" else "Classic Nav",
+                    containerColor = scheme.primaryContainer.copy(alpha = 0.55f),
+                    contentColor = scheme.onPrimaryContainer,
+                    borderColor = scheme.primary.copy(alpha = 0.35f)
+                )
+            }
 
             ElevatedCard(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.elevatedCardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    containerColor = scheme.surfaceContainerHigh
                 )
             ) {
                 Surface(
@@ -335,13 +485,13 @@ private fun LivePreviewCard() {
                         Surface(
                             modifier = Modifier.size(44.dp),
                             shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.primaryContainer
+                            color = scheme.primaryContainer
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Extension,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    tint = scheme.onPrimaryContainer,
                                     modifier = Modifier.size(AppDimens.iconLg)
                                 )
                             }
@@ -351,12 +501,12 @@ private fun LivePreviewCard() {
                                 text = stringResource(R.string.settings_example_addon),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
+                                color = scheme.onSurface
                             )
                             Text(
                                 text = stringResource(R.string.settings_example_meta),
                                 style = MaterialTheme.typography.bodySmall.tabular(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = scheme.onSurfaceVariant
                             )
                         }
                         Switch(checked = true, onCheckedChange = null)
@@ -405,7 +555,7 @@ private fun ColorPresetRow(
         modifier = Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         ThemePreset.entries.forEach { preset ->
@@ -628,7 +778,7 @@ private fun SettingsSectionHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 8.dp),
+            .padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -636,7 +786,7 @@ private fun SettingsSectionHeader(
             imageVector = icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(20.dp)
+            modifier = Modifier.size(18.dp)
         )
         Text(
             text = title,
@@ -689,6 +839,7 @@ private fun SettingsSwitchItem(
     supportingText: String? = null,
     leadingIcon: ImageVector,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
     ListItem(
@@ -718,11 +869,13 @@ private fun SettingsSwitchItem(
         trailingContent = {
             Switch(
                 checked = checked,
+                enabled = enabled,
                 onCheckedChange = onCheckedChange
             )
         },
         modifier = Modifier
-            .clickable { onCheckedChange(!checked) }
+            .alpha(if (enabled) 1f else 0.5f)
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(horizontal = 4.dp)
     )
 }
@@ -752,7 +905,7 @@ private fun StorageBehaviorSection(mainViewModel: MainViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.xs),
-            shape = MaterialTheme.shapes.medium,
+            shape = RoundedCornerShape(20.dp),
             color = scheme.surfaceContainer,
             border = amoledSurfaceBorder(subtle = true)
         ) {
@@ -823,7 +976,7 @@ private fun StorageBehaviorSection(mainViewModel: MainViewModel) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = AppSpacing.lg, vertical = AppSpacing.xs),
-            shape = MaterialTheme.shapes.medium,
+            shape = RoundedCornerShape(20.dp),
             color = scheme.surfaceContainer,
             border = amoledSurfaceBorder(subtle = true)
         ) {
@@ -886,126 +1039,133 @@ private fun StorageBehaviorSection(mainViewModel: MainViewModel) {
             }
         }
 
-        SettingsListItem(
-            headlineText = stringResource(R.string.settings_root_title),
-            supportingText = stringResource(
-                if (uiState.isRootGranted) R.string.settings_root_active else R.string.settings_root_missing
-            ),
-            leadingIcon = if (uiState.isRootGranted) Icons.Default.CheckCircle else Icons.Default.Warning,
-            trailingContent = {
-                StatusBadge(
-                    text = stringResource(
-                        if (uiState.isRootGranted) R.string.status_active else R.string.status_unavailable
-                    ),
-                    containerColor = if (uiState.isRootGranted) {
-                        scheme.primaryContainer.copy(alpha = 0.65f)
-                    } else {
-                        scheme.errorContainer.copy(alpha = 0.65f)
-                    },
-                    contentColor = if (uiState.isRootGranted) scheme.onPrimaryContainer else scheme.onErrorContainer,
-                    leadingDotColor = if (uiState.isRootGranted) scheme.primary else scheme.error,
-                    borderColor = (if (uiState.isRootGranted) scheme.primary else scheme.error).copy(alpha = 0.35f)
-                )
-            }
-        )
-
-        SettingsListItem(
-            headlineText = stringResource(R.string.settings_shizuku_title),
-            supportingText = stringResource(
-                when {
-                    access.isShizukuGranted -> R.string.settings_shizuku_granted
-                    access.isShizukuAvailable -> R.string.settings_shizuku_available
-                    else -> R.string.settings_shizuku_missing
-                }
-            ),
-            leadingIcon = if (access.isShizukuGranted) Icons.Default.CheckCircle else Icons.Default.Terminal,
-            trailingContent = {
-                when {
-                    access.isShizukuGranted -> StatusBadge(
-                        text = stringResource(R.string.status_granted),
-                        containerColor = scheme.primaryContainer.copy(alpha = 0.65f),
-                        contentColor = scheme.onPrimaryContainer,
-                        leadingDotColor = scheme.primary,
-                        borderColor = scheme.primary.copy(alpha = 0.35f)
-                    )
-                    access.isShizukuAvailable -> FilledTonalButton(
-                        onClick = { mainViewModel.requestShizukuPermission() },
-                        shape = MaterialTheme.shapes.small,
-                        contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
-                        modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
-                    ) {
-                        Text(stringResource(R.string.action_grant), style = MaterialTheme.typography.labelMedium)
-                    }
-                    else -> StatusBadge(
-                        text = stringResource(R.string.status_unavailable),
-                        containerColor = scheme.surfaceContainerHighest,
-                        contentColor = scheme.onSurfaceVariant,
-                        leadingDotColor = scheme.outline,
-                        borderColor = scheme.outlineVariant
-                    )
-                }
-            }
-        )
-
-        SettingsListItem(
-            headlineText = stringResource(R.string.settings_saf_title),
-            supportingText = if (access.isSafGranted) {
-                stringResource(R.string.settings_saf_granted)
-            } else {
-                stringResource(R.string.settings_saf_missing)
-            },
-            leadingIcon = if (access.isSafGranted) Icons.Default.FolderOpen else Icons.Default.CreateNewFolder,
-            trailingContent = {
-                Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
-                    if (access.isSafGranted) {
-                        TextButton(
-                            onClick = { mainViewModel.clearSafTreeUri() },
-                            modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
-                        ) {
-                            Text(stringResource(R.string.action_clear), style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    FilledTonalButton(
-                        onClick = { safPickerLauncher.launch(null) },
-                        shape = MaterialTheme.shapes.small,
-                        contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
-                        modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
-                    ) {
-                        Text(stringResource(R.string.action_pick_folder), style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        )
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val allFilesGranted = access.hasAllFilesAccess
+        SettingsGroupCard {
             SettingsListItem(
-                headlineText = stringResource(R.string.settings_all_files_title),
+                headlineText = stringResource(R.string.settings_root_title),
                 supportingText = stringResource(
-                    if (allFilesGranted) R.string.settings_all_files_granted else R.string.settings_all_files_needed
+                    if (uiState.isRootGranted) R.string.settings_root_active else R.string.settings_root_missing
                 ),
-                leadingIcon = if (allFilesGranted) Icons.Default.FolderOpen else Icons.Default.Lock,
+                leadingIcon = if (uiState.isRootGranted) Icons.Default.CheckCircle else Icons.Default.Warning,
                 trailingContent = {
-                    if (allFilesGranted) {
-                        StatusBadge(
+                    StatusBadge(
+                        text = stringResource(
+                            if (uiState.isRootGranted) R.string.status_active else R.string.status_unavailable
+                        ),
+                        containerColor = if (uiState.isRootGranted) {
+                            scheme.primaryContainer.copy(alpha = 0.65f)
+                        } else {
+                            scheme.errorContainer.copy(alpha = 0.65f)
+                        },
+                        contentColor = if (uiState.isRootGranted) scheme.onPrimaryContainer else scheme.onErrorContainer,
+                        leadingDotColor = if (uiState.isRootGranted) scheme.primary else scheme.error,
+                        borderColor = (if (uiState.isRootGranted) scheme.primary else scheme.error).copy(alpha = 0.35f)
+                    )
+                }
+            )
+
+            SettingsGroupDivider()
+
+            SettingsListItem(
+                headlineText = stringResource(R.string.settings_shizuku_title),
+                supportingText = stringResource(
+                    when {
+                        access.isShizukuGranted -> R.string.settings_shizuku_granted
+                        access.isShizukuAvailable -> R.string.settings_shizuku_available
+                        else -> R.string.settings_shizuku_missing
+                    }
+                ),
+                leadingIcon = if (access.isShizukuGranted) Icons.Default.CheckCircle else Icons.Default.Terminal,
+                trailingContent = {
+                    when {
+                        access.isShizukuGranted -> StatusBadge(
                             text = stringResource(R.string.status_granted),
                             containerColor = scheme.primaryContainer.copy(alpha = 0.65f),
                             contentColor = scheme.onPrimaryContainer,
                             leadingDotColor = scheme.primary,
                             borderColor = scheme.primary.copy(alpha = 0.35f)
                         )
-                    } else {
-                        FilledTonalButton(
-                            onClick = { openAllFilesAccessSettings(context) },
+                        access.isShizukuAvailable -> FilledTonalButton(
+                            onClick = { mainViewModel.requestShizukuPermission() },
                             shape = MaterialTheme.shapes.small,
                             contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
                             modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
                         ) {
                             Text(stringResource(R.string.action_grant), style = MaterialTheme.typography.labelMedium)
                         }
+                        else -> StatusBadge(
+                            text = stringResource(R.string.status_unavailable),
+                            containerColor = scheme.surfaceContainerHighest,
+                            contentColor = scheme.onSurfaceVariant,
+                            leadingDotColor = scheme.outline,
+                            borderColor = scheme.outlineVariant
+                        )
                     }
                 }
             )
+
+            SettingsGroupDivider()
+
+            SettingsListItem(
+                headlineText = stringResource(R.string.settings_saf_title),
+                supportingText = if (access.isSafGranted) {
+                    stringResource(R.string.settings_saf_granted)
+                } else {
+                    stringResource(R.string.settings_saf_missing)
+                },
+                leadingIcon = if (access.isSafGranted) Icons.Default.FolderOpen else Icons.Default.CreateNewFolder,
+                trailingContent = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(AppSpacing.xs)) {
+                        if (access.isSafGranted) {
+                            TextButton(
+                                onClick = { mainViewModel.clearSafTreeUri() },
+                                modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
+                            ) {
+                                Text(stringResource(R.string.action_clear), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        FilledTonalButton(
+                            onClick = { safPickerLauncher.launch(null) },
+                            shape = MaterialTheme.shapes.small,
+                            contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
+                            modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
+                        ) {
+                            Text(stringResource(R.string.action_pick_folder), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            )
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                SettingsGroupDivider()
+                val allFilesGranted = access.hasAllFilesAccess
+                SettingsListItem(
+                    headlineText = stringResource(R.string.settings_all_files_title),
+                    supportingText = stringResource(
+                        if (allFilesGranted) R.string.settings_all_files_granted else R.string.settings_all_files_needed
+                    ),
+                    leadingIcon = if (allFilesGranted) Icons.Default.FolderOpen else Icons.Default.Lock,
+                    trailingContent = {
+                        if (allFilesGranted) {
+                            StatusBadge(
+                                text = stringResource(R.string.status_granted),
+                                containerColor = scheme.primaryContainer.copy(alpha = 0.65f),
+                                contentColor = scheme.onPrimaryContainer,
+                                leadingDotColor = scheme.primary,
+                                borderColor = scheme.primary.copy(alpha = 0.35f)
+                            )
+                        } else {
+                            FilledTonalButton(
+                                onClick = { openAllFilesAccessSettings(context) },
+                                shape = MaterialTheme.shapes.small,
+                                contentPadding = PaddingValues(horizontal = AppSpacing.md, vertical = AppSpacing.xs),
+                                modifier = Modifier.heightIn(min = AppDimens.minTouchTarget)
+                            ) {
+                                Text(stringResource(R.string.action_grant), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                )
+            }
         }
     }
 }

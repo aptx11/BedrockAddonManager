@@ -17,11 +17,16 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 data class ThemeSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val amoledBlack: Boolean = false,
+    val blackBackgroundOnly: Boolean = false,
+    val highContrast: Boolean = false,
     val dynamicColor: Boolean = false,
     val themePreset: ThemePreset = ThemePreset.EMERALD,
     val customAccentColor: Color? = null,
     val cornerStyle: CornerStyle = CornerStyle.ROUNDED,
-    val listDensity: ListDensity = ListDensity.COMFORTABLE
+    val listDensity: ListDensity = ListDensity.COMFORTABLE,
+    val glassNavBar: Boolean = true,
+    val alwaysShowNavBar: Boolean = true,
+    val showScrollToTopButton: Boolean = true
 )
 
 class ThemePreferences(private val context: Context) {
@@ -29,12 +34,17 @@ class ThemePreferences(private val context: Context) {
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
+        val BLACK_BACKGROUND_ONLY = booleanPreferencesKey("black_background_only")
+        val HIGH_CONTRAST = booleanPreferencesKey("high_contrast")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val THEME_PRESET = stringPreferencesKey("theme_preset")
         val CUSTOM_ACCENT_COLOR = intPreferencesKey("custom_accent_color")
         val HAS_CUSTOM_ACCENT = booleanPreferencesKey("has_custom_accent")
         val CORNER_STYLE = stringPreferencesKey("corner_style")
         val LIST_DENSITY = stringPreferencesKey("list_density")
+        val GLASS_NAV_BAR = booleanPreferencesKey("glass_nav_bar")
+        val ALWAYS_SHOW_NAV_BAR = booleanPreferencesKey("always_show_nav_bar")
+        val SHOW_SCROLL_TO_TOP_BUTTON = booleanPreferencesKey("show_scroll_to_top_button")
     }
 
     val themeSettings: Flow<ThemeSettings> = context.dataStore.data
@@ -45,6 +55,8 @@ class ThemePreferences(private val context: Context) {
                     try { ThemeMode.valueOf(it) } catch (_: Exception) { ThemeMode.SYSTEM }
                 } ?: ThemeMode.SYSTEM,
                 amoledBlack = prefs[Keys.AMOLED_BLACK] ?: false,
+                blackBackgroundOnly = prefs[Keys.BLACK_BACKGROUND_ONLY] ?: false,
+                highContrast = prefs[Keys.HIGH_CONTRAST] ?: false,
                 dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
                 themePreset = prefs[Keys.THEME_PRESET]?.let {
                     ThemePreset.fromName(it)
@@ -57,7 +69,10 @@ class ThemePreferences(private val context: Context) {
                 } ?: CornerStyle.ROUNDED,
                 listDensity = prefs[Keys.LIST_DENSITY]?.let {
                     try { ListDensity.valueOf(it) } catch (_: Exception) { ListDensity.COMFORTABLE }
-                } ?: ListDensity.COMFORTABLE
+                } ?: ListDensity.COMFORTABLE,
+                glassNavBar = prefs[Keys.GLASS_NAV_BAR] ?: true,
+                alwaysShowNavBar = prefs[Keys.ALWAYS_SHOW_NAV_BAR] ?: true,
+                showScrollToTopButton = prefs[Keys.SHOW_SCROLL_TO_TOP_BUTTON] ?: true
             )
         }
 
@@ -67,6 +82,14 @@ class ThemePreferences(private val context: Context) {
 
     suspend fun setAmoledBlack(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AMOLED_BLACK] = enabled }
+    }
+
+    suspend fun setBlackBackgroundOnly(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.BLACK_BACKGROUND_ONLY] = enabled }
+    }
+
+    suspend fun setHighContrast(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HIGH_CONTRAST] = enabled }
     }
 
     suspend fun setDynamicColor(enabled: Boolean) {
@@ -97,5 +120,17 @@ class ThemePreferences(private val context: Context) {
 
     suspend fun setListDensity(density: ListDensity) {
         context.dataStore.edit { it[Keys.LIST_DENSITY] = density.name }
+    }
+
+    suspend fun setGlassNavBar(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.GLASS_NAV_BAR] = enabled }
+    }
+
+    suspend fun setAlwaysShowNavBar(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.ALWAYS_SHOW_NAV_BAR] = enabled }
+    }
+
+    suspend fun setShowScrollToTopButton(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SHOW_SCROLL_TO_TOP_BUTTON] = enabled }
     }
 }

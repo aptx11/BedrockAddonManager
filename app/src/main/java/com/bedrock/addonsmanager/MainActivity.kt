@@ -6,7 +6,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.annotation.StringRes
-import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -15,7 +14,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,10 +41,16 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -57,12 +64,16 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.bedrock.addonsmanager.ui.components.FloatingGlassNavBar
+import com.bedrock.addonsmanager.ui.components.GlassNavItem
 import com.bedrock.addonsmanager.ui.screens.CurseForgeBrowseScreen
 import com.bedrock.addonsmanager.ui.screens.CurseForgeDetailScreen
 import com.bedrock.addonsmanager.ui.screens.ModManagerScreen
 import com.bedrock.addonsmanager.ui.screens.SettingsScreen
 import com.bedrock.addonsmanager.ui.screens.WorldsScreen
 import com.bedrock.addonsmanager.ui.theme.BedrockAddonManagerTheme
+import com.bedrock.addonsmanager.ui.theme.LocalAlwaysShowNavBar
+import com.bedrock.addonsmanager.ui.theme.LocalGlassNavBar
 import com.bedrock.addonsmanager.ui.theme.LocalIsAmoledBlack
 import com.bedrock.addonsmanager.ui.theme.ThemeViewModel
 import com.bedrock.addonsmanager.ui.viewmodel.CurseForgeBrowseViewModel
@@ -112,7 +123,41 @@ class MainActivity : ComponentActivity() {
                 val navBackStackEntry by navController.currentBackStackEntryAsState()
                 val currentDestination = navBackStackEntry?.destination
                 val isAmoled = LocalIsAmoledBlack.current
+                val useGlassNavBar = LocalGlassNavBar.current
+                val alwaysShowNavBar = LocalAlwaysShowNavBar.current
                 val retryLabel = stringResource(R.string.action_retry)
+
+                var isNavBarCompact by remember { mutableStateOf(false) }
+
+                // Expand the nav bar whenever the user toggles "Always show navigation bar" on or switches tabs.
+                LaunchedEffect(alwaysShowNavBar, currentDestination?.route) {
+                    if (alwaysShowNavBar) {
+                        isNavBarCompact = false
+                    } else {
+                        isNavBarCompact = false
+                    }
+                }
+
+                // Detect scroll direction across any screen to shrink/expand the navigation bar smoothly.
+                val navBarScrollConnection = remember(alwaysShowNavBar) {
+                    object : NestedScrollConnection {
+                        private var accumulated = 0f
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            if (alwaysShowNavBar) return Offset.Zero
+                            if (source == NestedScrollSource.UserInput) {
+                                accumulated += available.y
+                                if (accumulated < -40f) {
+                                    isNavBarCompact = true
+                                    accumulated = 0f
+                                } else if (accumulated > 32f) {
+                                    isNavBarCompact = false
+                                    accumulated = 0f
+                                }
+                            }
+                            return Offset.Zero
+                        }
+                    }
+                }
 
                 val navigateToTab: (AppRoute) -> Unit = { destination ->
                     navController.navigate(destination.route) {
@@ -157,58 +202,93 @@ class MainActivity : ComponentActivity() {
                     bottomBar = {
                         AnimatedVisibility(
                             visible = showBottomBar,
-                            enter = expandVertically(
-                                animationSpec = tween(DETAIL_SLIDE_MS),
-                                expandFrom = Alignment.Top
-                            ) + fadeIn(animationSpec = tween(TAB_FADE_IN_MS)),
-                            exit = shrinkVertically(
-                                animationSpec = tween(DETAIL_SLIDE_MS),
-                                shrinkTowards = Alignment.Top
-                            ) + fadeOut(animationSpec = tween(TAB_FADE_OUT_MS))
+                            enter = if (useGlassNavBar) {
+                                slideInVertically(
+                                    initialOffsetY = { it / 2 },
+                                    animationSpec = tween(DETAIL_SLIDE_MS)
+                                ) + fadeIn(animationSpec = tween(TAB_FADE_IN_MS))
+                            } else {
+                                expandVertically(
+                                    animationSpec = tween(DETAIL_SLIDE_MS),
+                                    expandFrom = Alignment.Top
+                                ) + fadeIn(animationSpec = tween(TAB_FADE_IN_MS))
+                            },
+                            exit = if (useGlassNavBar) {
+                                slideOutVertically(
+                                    targetOffsetY = { it / 2 },
+                                    animationSpec = tween(DETAIL_SLIDE_MS)
+                                ) + fadeOut(animationSpec = tween(TAB_FADE_OUT_MS))
+                            } else {
+                                shrinkVertically(
+                                    animationSpec = tween(DETAIL_SLIDE_MS),
+                                    shrinkTowards = Alignment.Top
+                                ) + fadeOut(animationSpec = tween(TAB_FADE_OUT_MS))
+                            }
                         ) {
-                            Column {
-                                if (isAmoled) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
-                                        thickness = 1.dp
+                            if (useGlassNavBar) {
+                                val glassItems = topDestinations.map { dest ->
+                                    val label = stringResource(dest.labelRes)
+                                    val selected = currentDestination?.hierarchy?.any {
+                                        it.route == dest.route.route ||
+                                            (dest.route == AppRoute.CurseForge && it.route == AppRoute.CurseForgeDetail.route)
+                                    } == true
+                                    GlassNavItem(
+                                        id = dest.route.route,
+                                        label = label,
+                                        icon = dest.icon,
+                                        selected = selected,
+                                        onClick = { navigateToTab(dest.route) }
                                     )
                                 }
-                                NavigationBar(
-                                    containerColor = if (isAmoled) {
-                                        MaterialTheme.colorScheme.surface
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceContainer
-                                    },
-                                    tonalElevation = if (isAmoled) 0.dp else 2.dp
-                                ) {
-                                    topDestinations.forEach { dest ->
-                                        val label = stringResource(dest.labelRes)
-                                        val selected = currentDestination?.hierarchy?.any {
-                                            it.route == dest.route.route ||
-                                                (dest.route == AppRoute.CurseForge && it.route == AppRoute.CurseForgeDetail.route)
-                                        } == true
-
-                                        NavigationBarItem(
-                                            icon = { Icon(dest.icon, contentDescription = label) },
-                                            label = {
-                                                Text(
-                                                    text = label,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                    maxLines = 1
-                                                )
-                                            },
-                                            selected = selected,
-                                            onClick = { navigateToTab(dest.route) },
-                                            alwaysShowLabel = true,
-                                            colors = NavigationBarItemDefaults.colors(
-                                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                                selectedTextColor = MaterialTheme.colorScheme.primary,
-                                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                FloatingGlassNavBar(
+                                    items = glassItems,
+                                    isCompact = !alwaysShowNavBar && isNavBarCompact
+                                )
+                            } else {
+                                Column {
+                                    if (isAmoled) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                            thickness = 1.dp
                                         )
+                                    }
+                                    NavigationBar(
+                                        containerColor = if (isAmoled) {
+                                            MaterialTheme.colorScheme.surface
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainer
+                                        },
+                                        tonalElevation = if (isAmoled) 0.dp else 2.dp
+                                    ) {
+                                        topDestinations.forEach { dest ->
+                                            val label = stringResource(dest.labelRes)
+                                            val selected = currentDestination?.hierarchy?.any {
+                                                it.route == dest.route.route ||
+                                                    (dest.route == AppRoute.CurseForge && it.route == AppRoute.CurseForgeDetail.route)
+                                            } == true
+
+                                            NavigationBarItem(
+                                                icon = { Icon(dest.icon, contentDescription = label) },
+                                                label = {
+                                                    Text(
+                                                        text = label,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                        maxLines = 1
+                                                    )
+                                                },
+                                                selected = selected,
+                                                onClick = { navigateToTab(dest.route) },
+                                                alwaysShowLabel = alwaysShowNavBar || !isNavBarCompact,
+                                                colors = NavigationBarItemDefaults.colors(
+                                                    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    selectedTextColor = MaterialTheme.colorScheme.primary,
+                                                    indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -234,7 +314,11 @@ class MainActivity : ComponentActivity() {
                         },
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(innerPadding)
+                            .nestedScroll(navBarScrollConnection)
+                            .padding(
+                                top = innerPadding.calculateTopPadding(),
+                                bottom = if (useGlassNavBar && showBottomBar) 0.dp else innerPadding.calculateBottomPadding()
+                            )
                             .imePadding()
                     ) {
                         composable(AppRoute.Worlds.route) {

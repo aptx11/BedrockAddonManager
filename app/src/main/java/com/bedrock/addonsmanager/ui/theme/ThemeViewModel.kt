@@ -33,6 +33,14 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(exceptionHandler) { preferences.setAmoledBlack(enabled) }
     }
 
+    fun setBlackBackgroundOnly(enabled: Boolean) {
+        viewModelScope.launch(exceptionHandler) { preferences.setBlackBackgroundOnly(enabled) }
+    }
+
+    fun setHighContrast(enabled: Boolean) {
+        viewModelScope.launch(exceptionHandler) { preferences.setHighContrast(enabled) }
+    }
+
     fun setDynamicColor(enabled: Boolean) {
         viewModelScope.launch(exceptionHandler) { preferences.setDynamicColor(enabled) }
     }
@@ -55,5 +63,17 @@ class ThemeViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setListDensity(density: ListDensity) {
         viewModelScope.launch(exceptionHandler) { preferences.setListDensity(density) }
+    }
+
+    fun setGlassNavBar(enabled: Boolean) {
+        viewModelScope.launch(exceptionHandler) { preferences.setGlassNavBar(enabled) }
+    }
+
+    fun setAlwaysShowNavBar(enabled: Boolean) {
+        viewModelScope.launch(exceptionHandler) { preferences.setAlwaysShowNavBar(enabled) }
+    }
+
+    fun setShowScrollToTopButton(enabled: Boolean) {
+        viewModelScope.launch(exceptionHandler) { preferences.setShowScrollToTopButton(enabled) }
     }
 }

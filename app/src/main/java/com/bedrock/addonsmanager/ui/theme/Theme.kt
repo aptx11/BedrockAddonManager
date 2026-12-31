@@ -176,33 +176,81 @@ val LocalCornerStyle = staticCompositionLocalOf { CornerStyle.ROUNDED }
 /** Composition local indicating Pure AMOLED Black mode is active. */
 val LocalIsAmoledBlack = staticCompositionLocalOf { false }
 
+/** Composition local indicating AMOLED Black applies only to the main background. */
+val LocalBlackBackgroundOnly = staticCompositionLocalOf { false }
+
+/** Composition local indicating High Contrast mode is active. */
+val LocalHighContrast = staticCompositionLocalOf { false }
+
+/** Composition local indicating floating glass navigation bar style is active. */
+val LocalGlassNavBar = staticCompositionLocalOf { true }
+
+/** Composition local indicating navigation bar stays expanded while scrolling. */
+val LocalAlwaysShowNavBar = staticCompositionLocalOf { true }
+
+/** Composition local indicating the scroll-to-top floating button is enabled. */
+val LocalShowScrollToTopButton = staticCompositionLocalOf { true }
+
 /**
  * Applies AMOLED black overrides to any dark ColorScheme.
- * Keeps true #000000 backgrounds with subtle container steps and balanced hairline
- * borders so cards, chips, and bottom bars remain clearly separated without grey wash.
+ * When [backgroundOnly] is true, keeps cards, dialogs, and menus in normal dark tones.
  */
-private fun ColorScheme.withAmoledBlack(): ColorScheme = copy(
-    background = Color.Black,
-    surface = Color.Black,
-    surfaceContainerLowest = Color.Black,
-    surfaceContainerLow = Color(0xFF09090B),
-    surfaceContainer = Color(0xFF101014),
-    surfaceContainerHigh = Color(0xFF18181E),
-    surfaceContainerHighest = Color(0xFF22222A),
-    surfaceVariant = Color(0xFF24242C),
-    outline = Color(0xFF6B6B76),
-    outlineVariant = Color(0xFF2C2C36)
-)
+private fun ColorScheme.withAmoledBlack(backgroundOnly: Boolean): ColorScheme =
+    if (backgroundOnly) {
+        copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black
+        )
+    } else {
+        copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF09090B),
+            surfaceContainer = Color(0xFF101014),
+            surfaceContainerHigh = Color(0xFF18181E),
+            surfaceContainerHighest = Color(0xFF22222A),
+            surfaceVariant = Color(0xFF24242C),
+            outline = Color(0xFF6B6B76),
+            outlineVariant = Color(0xFF2C2C36)
+        )
+    }
 
-/** Returns a tuned hairline border for clean visual separation in AMOLED mode or highlighted cards. */
+/** Strengthens text and outline contrast for crisper legibility across surfaces. */
+private fun ColorScheme.withHighContrast(isDark: Boolean): ColorScheme =
+    if (isDark) {
+        copy(
+            onBackground = Color.White,
+            onSurface = Color.White,
+            onSurfaceVariant = Color(0xFFE2E2EA),
+            outline = Color(0xFFA8A8B3),
+            outlineVariant = Color(0xFF5A5A66)
+        )
+    } else {
+        copy(
+            onBackground = Color.Black,
+            onSurface = Color.Black,
+            onSurfaceVariant = Color(0xFF24242A),
+            outline = Color(0xFF3E3E48),
+            outlineVariant = Color(0xFF7D7D8A)
+        )
+    }
+
+/** Returns a tuned hairline border for clean visual separation in AMOLED or High Contrast mode. */
 @Composable
 fun amoledSurfaceBorder(
     isHighlighted: Boolean = false,
     subtle: Boolean = false
 ): BorderStroke? {
     val isAmoled = LocalIsAmoledBlack.current
+    val isHighContrast = LocalHighContrast.current
     return when {
         isHighlighted -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        isHighContrast -> BorderStroke(
+            width = if (subtle) 1.dp else 1.25.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = if (subtle) 0.7f else 0.95f)
+        )
         isAmoled -> BorderStroke(
             width = 1.dp,
             color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (subtle) 0.65f else 0.9f)
@@ -320,7 +368,9 @@ fun BedrockAddonManagerTheme(
             else settings.themePreset.lightScheme
         }
     }.let { scheme ->
-        if (isAmoledActive) scheme.withAmoledBlack() else scheme
+        if (isAmoledActive) scheme.withAmoledBlack(settings.blackBackgroundOnly) else scheme
+    }.let { scheme ->
+        if (settings.highContrast) scheme.withHighContrast(isDarkTheme) else scheme
     }
 
     val shapes = shapesForStyle(settings.cornerStyle)
@@ -328,7 +378,12 @@ fun BedrockAddonManagerTheme(
     CompositionLocalProvider(
         LocalListDensity provides settings.listDensity,
         LocalCornerStyle provides settings.cornerStyle,
-        LocalIsAmoledBlack provides isAmoledActive
+        LocalIsAmoledBlack provides isAmoledActive,
+        LocalBlackBackgroundOnly provides (isAmoledActive && settings.blackBackgroundOnly),
+        LocalHighContrast provides settings.highContrast,
+        LocalGlassNavBar provides settings.glassNavBar,
+        LocalAlwaysShowNavBar provides settings.alwaysShowNavBar,
+        LocalShowScrollToTopButton provides settings.showScrollToTopButton
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

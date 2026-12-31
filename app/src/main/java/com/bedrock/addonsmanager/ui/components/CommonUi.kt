@@ -18,8 +18,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Warning
@@ -522,6 +528,45 @@ fun openAllFilesAccessSettings(context: Context) {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             runCatching { context.startActivity(fallback) }
+        }
+    }
+}
+
+/**
+ * Floating pill button that smoothly returns long lists or grids to the top.
+ * Respects [com.bedrock.addonsmanager.ui.theme.LocalShowScrollToTopButton].
+ */
+@Composable
+fun ScrollToTopButton(
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val enabled = com.bedrock.addonsmanager.ui.theme.LocalShowScrollToTopButton.current
+    AnimatedVisibility(
+        visible = enabled && visible,
+        enter = fadeIn() + scaleIn(initialScale = 0.8f),
+        exit = fadeOut() + scaleOut(targetScale = 0.8f),
+        modifier = modifier
+    ) {
+        val scheme = MaterialTheme.colorScheme
+        Surface(
+            onClick = onClick,
+            shape = CircleShape,
+            color = scheme.surfaceContainerHigh.copy(alpha = 0.92f),
+            contentColor = scheme.primary,
+            border = amoledSurfaceBorder(subtle = true)
+                ?: BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.55f)),
+            shadowElevation = 6.dp,
+            modifier = Modifier.size(46.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowUp,
+                    contentDescription = stringResource(R.string.cd_scroll_to_top),
+                    modifier = Modifier.size(26.dp)
+                )
+            }
         }
     }
 }

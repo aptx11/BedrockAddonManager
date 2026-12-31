@@ -41,10 +41,12 @@ import com.bedrock.addonsmanager.ui.components.AppEmptyState
 import com.bedrock.addonsmanager.ui.components.AppErrorState
 import com.bedrock.addonsmanager.ui.components.AppSearchBar
 import com.bedrock.addonsmanager.ui.components.AppSortMenuButton
+import com.bedrock.addonsmanager.ui.components.ScrollToTopButton
 import com.bedrock.addonsmanager.ui.components.ShimmerBox
 import com.bedrock.addonsmanager.ui.components.rememberShimmerBrush
 import com.bedrock.addonsmanager.ui.theme.AppDimens
 import com.bedrock.addonsmanager.ui.theme.AppSpacing
+import com.bedrock.addonsmanager.ui.theme.LocalGlassNavBar
 import com.bedrock.addonsmanager.ui.theme.LocalIsAmoledBlack
 import com.bedrock.addonsmanager.ui.theme.amoledSurfaceBorder
 import com.bedrock.addonsmanager.ui.theme.tabular
@@ -54,6 +56,7 @@ import com.bedrock.addonsmanager.ui.viewmodel.SORT_NAME
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_POPULARITY
 import com.bedrock.addonsmanager.ui.viewmodel.SORT_TOTAL_DOWNLOADS
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private data class QuickClassOption(val id: Int, val labelRes: Int)
 
@@ -84,6 +87,9 @@ fun CurseForgeBrowseScreen(
     }
 
     val gridScrollState = rememberLazyGridState()
+    val coroutineScope = rememberCoroutineScope()
+    val useGlassNavBar = LocalGlassNavBar.current
+    val showScrollTop by remember { derivedStateOf { gridScrollState.firstVisibleItemIndex > 1 } }
 
     LaunchedEffect(uiState.scrollToTopTrigger) {
         if (uiState.scrollToTopTrigger > 0) {
@@ -375,9 +381,15 @@ fun CurseForgeBrowseScreen(
                     }
 
                     else -> {
+                        val hasPagination = uiState.totalPages > 1 && uiState.contents.isNotEmpty()
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = 175.dp),
-                            contentPadding = PaddingValues(AppSpacing.lg),
+                            contentPadding = PaddingValues(
+                                start = AppSpacing.lg,
+                                end = AppSpacing.lg,
+                                top = AppSpacing.lg,
+                                bottom = if (useGlassNavBar && !hasPagination) 108.dp else AppSpacing.lg
+                            ),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                             state = gridScrollState,
@@ -458,16 +470,36 @@ fun CurseForgeBrowseScreen(
                         }
                     }
                 }
+
+                val hasPagination = uiState.totalPages > 1 && uiState.contents.isNotEmpty()
+                ScrollToTopButton(
+                    visible = showScrollTop && uiState.contents.isNotEmpty(),
+                    onClick = { coroutineScope.launch { gridScrollState.animateScrollToItem(0) } },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = 16.dp,
+                            bottom = when {
+                                uiState.error != null && uiState.contents.isNotEmpty() -> 78.dp
+                                useGlassNavBar && !hasPagination -> 96.dp
+                                else -> 16.dp
+                            }
+                        )
+                )
             }
 
             if (uiState.totalPages > 1 && uiState.contents.isNotEmpty()) {
-                PaginationFooter(
-                    currentPage = uiState.currentPage,
-                    totalPages = uiState.totalPages,
-                    isLoading = uiState.isLoading,
-                    onPrev = { viewModel.prevPage() },
-                    onNext = { viewModel.nextPage() }
-                )
+                Box(
+                    modifier = Modifier.padding(bottom = if (useGlassNavBar) 88.dp else 0.dp)
+                ) {
+                    PaginationFooter(
+                        currentPage = uiState.currentPage,
+                        totalPages = uiState.totalPages,
+                        isLoading = uiState.isLoading,
+                        onPrev = { viewModel.prevPage() },
+                        onNext = { viewModel.nextPage() }
+                    )
+                }
             }
         }
     }

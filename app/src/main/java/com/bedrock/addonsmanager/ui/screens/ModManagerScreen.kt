@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
@@ -51,6 +52,7 @@ import com.bedrock.addonsmanager.ui.components.AppEmptyState
 import com.bedrock.addonsmanager.ui.components.AppLoadingOverlay
 import com.bedrock.addonsmanager.ui.components.AppSearchBar
 import com.bedrock.addonsmanager.ui.components.AppSortMenuButton
+import com.bedrock.addonsmanager.ui.components.ScrollToTopButton
 import com.bedrock.addonsmanager.ui.components.ShimmerBox
 import com.bedrock.addonsmanager.ui.components.StatusBadge
 import com.bedrock.addonsmanager.ui.components.StorageAccessWarningBanner
@@ -59,6 +61,7 @@ import com.bedrock.addonsmanager.ui.theme.*
 import com.bedrock.addonsmanager.ui.viewmodel.MainViewModel
 import com.bedrock.addonsmanager.ui.viewmodel.shouldShowInitialPackLoader
 import java.io.File
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,6 +110,16 @@ fun ModManagerScreen(
     val isSelectionMode = selectedPackKeys.isNotEmpty()
     val isWorldsFilter = world == null && packTypeFilter == PackTypeFilter.WORLDS
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val useGlassNavBar = LocalGlassNavBar.current
+    val packsListState = rememberLazyListState()
+    val worldsListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val showScrollTop by remember(isWorldsFilter) {
+        derivedStateOf {
+            if (isWorldsFilter) worldsListState.firstVisibleItemIndex > 1
+            else packsListState.firstVisibleItemIndex > 1
+        }
+    }
 
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -323,7 +336,13 @@ fun ModManagerScreen(
                                 )
                             } else {
                                 LazyColumn(
-                                    contentPadding = PaddingValues(AppSpacing.lg),
+                                    state = worldsListState,
+                                    contentPadding = PaddingValues(
+                                        start = AppSpacing.lg,
+                                        end = AppSpacing.lg,
+                                        top = AppSpacing.lg,
+                                        bottom = if (useGlassNavBar) 108.dp else AppSpacing.lg
+                                    ),
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize()
                                 ) {
@@ -367,11 +386,17 @@ fun ModManagerScreen(
 
                         else -> {
                             LazyColumn(
+                                state = packsListState,
                                 contentPadding = PaddingValues(
                                     start = AppSpacing.lg,
                                     end = AppSpacing.lg,
                                     top = AppSpacing.sm,
-                                    bottom = if (isSelectionMode) 124.dp else AppSpacing.lg
+                                    bottom = when {
+                                        isSelectionMode && useGlassNavBar -> 208.dp
+                                        isSelectionMode -> 124.dp
+                                        useGlassNavBar -> 108.dp
+                                        else -> AppSpacing.lg
+                                    }
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxSize()
@@ -399,6 +424,27 @@ fun ModManagerScreen(
                 }
             }
 
+            ScrollToTopButton(
+                visible = showScrollTop,
+                onClick = {
+                    coroutineScope.launch {
+                        if (isWorldsFilter) worldsListState.animateScrollToItem(0)
+                        else packsListState.animateScrollToItem(0)
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(
+                        end = 16.dp,
+                        bottom = when {
+                            isSelectionMode && useGlassNavBar -> 196.dp
+                            isSelectionMode -> 112.dp
+                            useGlassNavBar -> 96.dp
+                            else -> 16.dp
+                        }
+                    )
+            )
+
             // Floating multi-select action bar
             AnimatedVisibility(
                 visible = isSelectionMode,
@@ -406,7 +452,12 @@ fun ModManagerScreen(
                 exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = AppSpacing.md, vertical = AppSpacing.sm)
+                    .padding(
+                        start = AppSpacing.md,
+                        end = AppSpacing.md,
+                        top = AppSpacing.sm,
+                        bottom = if (useGlassNavBar) 96.dp else AppSpacing.sm
+                    )
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
