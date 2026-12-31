@@ -32,7 +32,6 @@ object ContentArchive {
     private const val BUFFER_SIZE = 256 * 1024
     private const val MAX_NESTED_DEPTH = 3
     private val ARCHIVE_EXTENSIONS = setOf("zip", "mcpack", "mcaddon", "mcworld")
-    private val UNSAFE_NAME_CHARS = Regex("[/\\\\:*?\"<>|]")
 
     suspend fun importUri(
         context: Context,
@@ -154,7 +153,6 @@ object ContentArchive {
     private suspend fun extractZip(zipFile: File, destDir: File) {
         val destNormalized = destDir.toPath().toAbsolutePath().normalize()
         ZipFile(zipFile).use { zip ->
-            val buffer = ByteArray(BUFFER_SIZE)
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
                 coroutineContext.ensureActive()
@@ -172,6 +170,7 @@ object ContentArchive {
                     Files.createDirectories(entryPath.parent)
                     zip.getInputStream(entry).use { input ->
                         FileOutputStream(entryPath.toFile()).use { output ->
+                            val buffer = ByteArray(BUFFER_SIZE)
                             var len: Int
                             while (input.read(buffer).also { len = it } != -1) {
                                 output.write(buffer, 0, len)
@@ -330,7 +329,7 @@ object ContentArchive {
     }
 
     private fun sanitizeFolderName(name: String): String {
-        val sanitized = name.replace(UNSAFE_NAME_CHARS, "_").trim()
+        val sanitized = name.replace(Regex("[/\\\\:*?\"<>|]"), "_").trim()
         return sanitized.ifBlank { "imported_${System.currentTimeMillis()}" }
     }
 

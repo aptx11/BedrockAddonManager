@@ -57,9 +57,7 @@ class BedrockAddonApplication : Application(), ImageLoaderFactory {
             }
             .crossfade(200)
             .allowHardware(true)
-            // Thumbnails are effectively immutable; honoring short/no-store headers
-            // made the disk cache useless and redownloaded on every scroll.
-            .respectCacheHeaders(false)
+            .respectCacheHeaders(true)
             .build()
     }
 }

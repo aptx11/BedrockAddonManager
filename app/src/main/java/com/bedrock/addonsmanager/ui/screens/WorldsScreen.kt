@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -37,6 +38,7 @@ import com.bedrock.addonsmanager.R
 import com.bedrock.addonsmanager.data.model.MinecraftWorld
 import com.bedrock.addonsmanager.data.model.SortOrder
 import com.bedrock.addonsmanager.data.source.StorageAccessState
+import com.bedrock.addonsmanager.ui.components.glassNavContentClearance
 import com.bedrock.addonsmanager.ui.components.AppEmptyState
 import com.bedrock.addonsmanager.ui.components.AppLoadingOverlay
 import com.bedrock.addonsmanager.ui.components.AppSearchBar
@@ -50,8 +52,12 @@ import com.bedrock.addonsmanager.ui.components.rememberShimmerBrush
 import com.bedrock.addonsmanager.ui.theme.*
 import com.bedrock.addonsmanager.ui.viewmodel.MainViewModel
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.*
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -76,7 +82,6 @@ fun WorldsScreen(
     val gridState = rememberLazyGridState()
     val coroutineScope = rememberCoroutineScope()
     val showScrollTop by remember { derivedStateOf { gridState.firstVisibleItemIndex > 1 } }
-    val useGlassNavBar = LocalGlassNavBar.current
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -207,7 +212,7 @@ fun WorldsScreen(
                                 start = AppSpacing.lg,
                                 end = AppSpacing.lg,
                                 top = AppSpacing.lg,
-                                bottom = if (useGlassNavBar) 108.dp else AppSpacing.lg
+                                bottom = glassNavContentClearance()
                             ),
                             verticalArrangement = Arrangement.spacedBy(gridSpacing),
                             horizontalArrangement = Arrangement.spacedBy(gridSpacing),
@@ -234,7 +239,7 @@ fun WorldsScreen(
                 onClick = { coroutineScope.launch { gridState.animateScrollToItem(0) } },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = if (useGlassNavBar) 108.dp else 16.dp)
+                    .padding(end = 16.dp, bottom = glassNavContentClearance())
             )
 
             if (isImporting) {
@@ -475,13 +480,18 @@ fun WorldCard(
                     contentAlignment = Alignment.Center
                 ) {
                     if (world.iconLocalPath != null) {
-                        AsyncImage(
-                            model = ImageRequest.Builder(context)
+                        val iconRequest = remember(world.iconLocalPath, world.lastModified, iconPx) {
+                            ImageRequest.Builder(context)
                                 .data(File(world.iconLocalPath))
                                 .size(iconPx, iconPx)
+                                .memoryCacheKey("${world.iconLocalPath}:${world.lastModified}")
+                                .diskCacheKey("${world.iconLocalPath}:${world.lastModified}")
                                 .crossfade(true)
-                                .build(),
-                            contentDescription = world.name,
+                                .build()
+                        }
+                        AsyncImage(
+                            model = iconRequest,
+                            contentDescription = null,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -522,7 +532,7 @@ fun WorldCard(
                     Text(
                         text = world.folderName,
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                        color = scheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        color = scheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -556,12 +566,12 @@ fun WorldCard(
                     if (!isCompact && world.lastModified > 0) {
                         Spacer(modifier = Modifier.height(6.dp))
                         val dateStr = remember(world.lastModified) {
-                            SimpleDateFormat("MMM dd, yyyy HH:mm", Locale.getDefault()).format(Date(world.lastModified))
+                            formatWorldModifiedDate(world.lastModified)
                         }
                         Text(
                             text = stringResource(R.string.worlds_modified, dateStr),
                             style = MaterialTheme.typography.bodySmall.tabular(),
-                            color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                            color = scheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -569,8 +579,8 @@ fun WorldCard(
                 }
 
                 Icon(
-                    imageVector = Icons.Default.ChevronRight,
-                    contentDescription = stringResource(R.string.cd_open_world),
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = AppSpacing.xs)
                 )
@@ -592,4 +602,19 @@ fun PackCountBadge(
         borderColor = color.copy(alpha = 0.28f),
         useTabularNumerals = true
     )
+}
+
+private val worldDateFormatters = ConcurrentHashMap<Locale, DateTimeFormatter>()
+
+/** Locale-aware medium date + short time, formatter cached per locale. */
+internal fun formatWorldModifiedDate(
+    epochMs: Long,
+    locale: Locale = Locale.getDefault(),
+    zoneId: ZoneId = ZoneId.systemDefault()
+): String {
+    val formatter = worldDateFormatters.computeIfAbsent(locale) {
+        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+            .withLocale(it)
+    }
+    return formatter.format(Instant.ofEpochMilli(epochMs).atZone(zoneId))
 }

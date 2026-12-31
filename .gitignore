@@ -17,9 +17,6 @@ captures/
 # Keystore & signing files (DO NOT commit)
 *.jks
 *.keystore
-release_base64.txt
-*keystore*.base64
-*signing*.base64
 
 # APK / AAB outputs
 *.apk
